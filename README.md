@@ -1,0 +1,54 @@
+# BoonOrg.StreamlineBuilder
+
+A .NET 10 localhost TCP server that uses BoonOrg.Bfcs to integrate a vector
+field and convert each trajectory to a tubular triangle mesh. It implements
+version 3 of the [Streamline protocol](docs/PROTOCOL.md).
+
+## Run
+
+Requires the .NET 10 SDK or newer.
+
+```powershell
+dotnet run --project C:\Development\BoonOrg.StreamlineBuilder -- --file C:\Development\BoonOrg.StreamlineBuilder\examples\lorenz.i --port 48750
+```
+
+Stop with Ctrl+C. ImageSharp 4 is required by the BoonOrg add-ins; Release
+builds require a valid Six Labors license. See the package's licensing terms.
+
+## Input
+
+The file is a BoonOrg script. Define a vector expression named `VectorField`
+in terms of `x`, `y`, `z`, and optionally `t` (the requested frame time in
+seconds). `t` is supplied by the application and must not be redefined.
+The [Lorenz example](examples/lorenz.i) demonstrates the syntax.
+
+Integration step size and maximum step count come from each client request
+(the Blender defaults are `0.01` and `100`). They override any `StepSize`
+and `Steps` variables in the input file. Step sizes may be negative for
+backward integration, but must be finite and nonzero.
+
+These optional numeric variables configure integration and meshing:
+
+| Variable | Default | Meaning |
+|---|---:|---|
+| `Adaptive` | 1 | 1 enables adaptive integration; 0 disables it |
+| `Accuracy` | 0.000001 | Positive adaptive accuracy |
+| `TubeRadius` | 0.05 | Positive tube radius |
+
+Use a suitable step direction and size for the field: backward integration
+of Lorenz can diverge. The file is read
+again for each request so frame time can affect the field and its settings.
+Scripts should define the field and settings, rather than integrate or export
+geometry. `loop`/`end` are not supported. Lights and materials are not yet
+part of the protocol.
+
+The first request for an object name registers its world-space seed. Moving
+the object later does not change the seed; renaming it creates a new one.
+The client preserves the seed for reconnects. Design-mode bounds are computed
+from the real mesh and therefore require a full integration.
+
+## Tests
+
+Run the server with `tests\time-field.i` and a port, then run
+`powershell -ExecutionPolicy Bypass -File tests\protocol.ps1 -Port <port>`. The plugin's `scripts\test_streamline.py`
+exercises the same test field in Blender.

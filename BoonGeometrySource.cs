@@ -1,0 +1,150 @@
+using Bfcs.Expressions;
+using Bfcs.MathObjects;
+using Bfcs.MathOperations;
+using BoonOrg.Commands;
+using BoonOrg.Geometry.Creators;
+using BoonOrg.Geometry.Services;
+using BoonOrg.Identification;
+using BoonOrg.Registrations;
+using BoonOrg.Registrations.Domain;
+using BoonOrg.Scripting;
+using BoonOrg.Storage;
+
+namespace BoonOrg.StreamlineBuilder;
+
+internal sealed class BoonGeometrySource
+{
+    private readonly string _file;
+    private readonly IResolver _resolver;
+    private readonly object _lock = new();
+
+    public BoonGeometrySource(string file)
+    {
+        _file = file;
+        _resolver = Resolver.Builder().Build("BFCS");
+    }
+
+    public void Validate()
+    {
+        lock (_lock) Load(0);
+    }
+
+    private IIdentifiableContainer Load(double time)
+    {
+        var document = _resolver.Resolve<IDocumentServer>().Prepare(_file)
+            ?? throw new InvalidOperationException("Could not prepare input document.");
+        document.Initialize(_file);
+        var container = document.GetOrCreate<IIdentifiableContainer>();
+        container.Clear();
+        var timeExpression = _resolver.Resolve<IExpression>();
+        timeExpression.Identification.Rename("t");
+        timeExpression.Set(time);
+        container.Add(timeExpression);
+
+        var reader = _resolver.Resolve<IScriptCommandFileReader>();
+        string? error = null;
+        reader.ErrorMessageHandler += message => { error = message.Text; Console.Error.WriteLine(message.Text); };
+        reader.ResultMessageHandler += message => Console.WriteLine(message.Text);
+        reader.Read(document, _file);
+        if (error != null) throw new InvalidOperationException($"Input error: {error}");
+
+        var handlers = _resolver.Resolve<IEnumerable<IScriptCommandHandler>>()
+            .SelectMany(handler => handler.Keywords.Select(keyword => (keyword, handler)))
+            .ToDictionary(pair => pair.keyword, pair => pair.handler, StringComparer.OrdinalIgnoreCase);
+        var commands = reader.ScriptCommandFile.Commands.ToArray();
+        var executer = _resolver.Resolve<ICommandExecuter>();
+        executer.Start(reader);
+        try
+        {
+            foreach (var command in commands)
+            {
+                if ((command.Key.Equals("var", StringComparison.OrdinalIgnoreCase) ||
+                     command.Key.Equals("set", StringComparison.OrdinalIgnoreCase)) &&
+                    command.Text.Split('=', 2)[0].Trim().Equals("t", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("The variable t is supplied by the builder and cannot be redefined.");
+                if (!handlers.TryGetValue(command.Key, out var handler))
+                    throw new InvalidOperationException($"Unsupported input command: {command.Key}");
+                if (!handler.Parse(container, reader, command) || error != null)
+                    throw new InvalidOperationException($"Could not parse input command: {command.Key}: {command.Text}");
+            }
+            foreach (var command in commands)
+            {
+                if (!command.Execute(executer, document) || error != null)
+                    throw new InvalidOperationException($"Could not execute input command: {command.Key}: {command.Text}");
+            }
+        }
+        finally { executer.Stop(); }
+        if (container.FindByName<IEVector3D>("VectorField") == null)
+            throw new InvalidOperationException("Input must define the vector expression VectorField.");
+        return container;
+    }
+
+    public MeshData GetMesh(double time, double[] seed, double stepSize, int steps)
+    {
+        lock (_lock)
+        {
+            var container = Load(time);
+            var field = container.FindByName<IEVector3D>("VectorField");
+            var settings = _resolver.Resolve<IIntegrationSettings>();
+            settings.StepSize = stepSize;
+            settings.Steps = steps;
+            var adaptive = GetNumber(container, "Adaptive", 1);
+            if (adaptive != 0 && adaptive != 1) throw new InvalidOperationException("Adaptive must be 0 or 1.");
+            settings.Adaptive = adaptive == 1;
+            settings.AdaptiveAccuracy = GetNumber(container, "Accuracy", 0.000001);
+            if (!double.IsFinite(settings.StepSize) || settings.StepSize == 0 || settings.Steps < 1 ||
+                !double.IsFinite(settings.AdaptiveAccuracy) || settings.AdaptiveAccuracy <= 0)
+                throw new InvalidOperationException("Invalid integration settings.");
+            var radius = GetNumber(container, "TubeRadius", 0.05);
+            if (!double.IsFinite(radius) || radius <= 0)
+                throw new InvalidOperationException("TubeRadius must be positive and finite.");
+
+            var evaluator = _resolver.Resolve<IVectorFieldEvaluatorFactory>().Create(field, container);
+            var integrator = _resolver.Resolve<IIntegrator>();
+            var start = _resolver.Resolve<IPointCreator>().Create(seed);
+            var trajectory = integrator.StartIntegration(start, evaluator);
+            for (var i = 0; i < settings.Steps; i++)
+                if (!integrator.DoOneIntegrationStep(trajectory, evaluator, settings, i)) break;
+            trajectory.FinalizeIntegration(settings.Steps);
+            var mesh = _resolver.Resolve<ITrajectoryToTrimeshConverter>()
+                .TrajectoryToTubularTrimesh(trajectory, radius, 2, "Streamline")
+                ?? throw new InvalidOperationException("The streamline did not produce a mesh.");
+            var positions = mesh.Vertices.SelectMany(p => new[] { (float)p.X, (float)p.Y, (float)p.Z }).ToArray();
+            var meshNormals = _resolver.Resolve<ITrimeshPropertyNormalsService>().GetNormals(mesh)
+                ?? throw new InvalidOperationException("BoonOrg returned a mesh without normals.");
+            var normals = meshNormals.SelectMany(n => new[] { (float)n.X, (float)n.Y, (float)n.Z }).ToArray();
+            var indices = mesh.TriangleVertexIndices.Select(i => checked((uint)i)).ToArray();
+            // A streamline that never leaves its seed (e.g. the VectorField is zero there) collapses to one
+            // point, and BoonOrg then returns a tube whose triangles all repeat vertices. Blender crashes on those.
+            if (indices.Length % 3 == 0 && Enumerable.Range(0, indices.Length / 3).Any(t =>
+                    indices[3 * t] == indices[3 * t + 1] || indices[3 * t + 1] == indices[3 * t + 2] ||
+                    indices[3 * t] == indices[3 * t + 2]))
+                throw new InvalidOperationException(
+                    $"The streamline from seed ({seed[0]:G6}, {seed[1]:G6}, {seed[2]:G6}) is degenerate: the VectorField is " +
+                    "zero or the integration does not move away from the seed, so no tube can be built. Move the object or 3D cursor to another start point.");
+            if (positions.Length == 0 || normals.Length != positions.Length || indices.Length % 3 != 0 ||
+                positions.Any(x => !float.IsFinite(x)) || normals.Any(x => !float.IsFinite(x)) ||
+                indices.Any(i => i >= positions.Length / 3))
+                throw new InvalidOperationException($"BoonOrg returned an invalid mesh: {positions.Length} position values, {normals.Length} normal values, {indices.Length} indices, nonfinite positions={positions.Count(x => !float.IsFinite(x))}, nonfinite normals={normals.Count(x => !float.IsFinite(x))}, invalid indices={indices.Count(i => i >= positions.Length / 3)}.");
+            var min = new[] { float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity };
+            var max = new[] { float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity };
+            for (var i = 0; i < positions.Length; i++)
+            {
+                min[i % 3] = Math.Min(min[i % 3], positions[i]);
+                max[i % 3] = Math.Max(max[i % 3], positions[i]);
+            }
+            return new MeshData(positions, normals, indices, min, max);
+        }
+    }
+
+    private static double GetNumber(IIdentifiableContainer container, string name, double defaultValue)
+    {
+        var item = container.FindByName<IIdentifiable>(name);
+        if (item == null) return defaultValue;
+        if (item is not IExpression expression || !expression.Evaluate(null, container, out var value))
+            throw new InvalidOperationException($"Cannot evaluate {name}.");
+        return value;
+    }
+}
+
+internal sealed record MeshData(float[] Positions, float[] Normals, uint[] Indices, float[] Min, float[] Max);

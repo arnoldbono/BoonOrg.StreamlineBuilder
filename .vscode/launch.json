@@ -1,0 +1,22 @@
+{
+    // Use IntelliSense to learn about possible attributes.
+    // Hover to view descriptions of existing attributes.
+    // For more information, visit: https://go.microsoft.com/fwlink/?linkid=830387
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "C#: BoonOrg.StreamlineBuilder [BoonOrg.StreamlineBuilder]",
+            "type": "dotnet",
+            "request": "launch",
+            "projectPath": "C:\\Development\\BoonOrg.StreamlineBuilder\\BoonOrg.StreamlineBuilder.csproj",
+            "launchProfileName": "BoonOrg.StreamlineBuilder",
+            "launchConfigurationId": "BoonOrg.StreamlineBuilder",
+            "args": [
+                "--file",
+                "C:\\Development\\BoonOrg.StreamlineBuilder\\examples\\lorenz.i",
+                "--port",
+                "48750"
+            ],
+        }
+    ]
+}

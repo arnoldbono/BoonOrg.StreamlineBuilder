@@ -15,6 +15,7 @@ namespace BoonOrg.StreamlineBuilder;
 internal sealed class BoonGeometrySource
 {
     private const double BoundingBoxHalfSize = 500;
+    private const double MinimumFieldMagnitude = 1e-12;
 
     private readonly string _file;
     private readonly IResolver _resolver;
@@ -106,6 +107,12 @@ internal sealed class BoonGeometrySource
             var pointCreator = _resolver.Resolve<IPointCreator>();
             var start = pointCreator.Create(seed);
 
+            // A streamline that cannot leave its seed collapses to one point, and BoonOrg then returns a tube
+            // whose triangles all repeat vertices. Blender crashes on those, so return a cube instead.
+            var fieldAtSeed = evaluator.Evaluate(start.Clone())?.ToPoint();
+            if (fieldAtSeed != null && fieldAtSeed.Length < MinimumFieldMagnitude)
+                return CreateCube((float)(2 * radius));
+
             // Stops diverging fields (e.g. Lorenz integrated backwards) from escaping to infinity.
             var box = _resolver.Resolve<IBox3D>();
             box.Minimum.Set(pointCreator.Create(-BoundingBoxHalfSize, -BoundingBoxHalfSize, -BoundingBoxHalfSize));
@@ -141,12 +148,6 @@ internal sealed class BoonGeometrySource
                 ?? throw new InvalidOperationException("BoonOrg returned a mesh without normals.");
             var normals = meshNormals.SelectMany(n => new[] { (float)n.X, (float)n.Y, (float)n.Z }).ToArray();
             var indices = mesh.TriangleVertexIndices.Select(i => checked((uint)i)).ToArray();
-            // A streamline that never leaves its seed (e.g. the VectorField is zero there) collapses to one
-            // point, and BoonOrg then returns a tube whose triangles all repeat vertices. Blender crashes on those.
-            if (indices.Length % 3 == 0 && Enumerable.Range(0, indices.Length / 3).Any(t =>
-                    indices[3 * t] == indices[3 * t + 1] || indices[3 * t + 1] == indices[3 * t + 2] ||
-                    indices[3 * t] == indices[3 * t + 2]))
-                return CreateCube((float)(2 * radius));
             if (positions.Length == 0 || normals.Length != positions.Length || indices.Length % 3 != 0 ||
                 positions.Any(x => !float.IsFinite(x)) || normals.Any(x => !float.IsFinite(x)) ||
                 indices.Any(i => i >= positions.Length / 3))

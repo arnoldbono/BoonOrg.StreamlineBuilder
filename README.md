@@ -36,7 +36,9 @@ These optional numeric variables configure integration and meshing:
 | `TubeRadius` | 0.05 | Positive tube radius |
 
 Use a suitable step direction and size for the field: backward integration
-of Lorenz can diverge. The file is read
+of Lorenz can diverge. Integration is confined to the bounding box
+(-500, -500, -500) to (500, 500, 500): a streamline ends at the last point inside
+the box, and a seed outside the box is reported as an error. The file is read
 again for each request so frame time can affect the field and its settings.
 Scripts should define the field and settings, rather than integrate or export
 geometry. `loop`/`end` are not supported. Lights and materials are not yet

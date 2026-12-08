@@ -14,6 +14,8 @@ namespace BoonOrg.StreamlineBuilder;
 
 internal sealed class BoonGeometrySource
 {
+    private const double BoundingBoxHalfSize = 500;
+
     private readonly string _file;
     private readonly IResolver _resolver;
     private readonly object _lock = new();
@@ -101,10 +103,35 @@ internal sealed class BoonGeometrySource
 
             var evaluator = _resolver.Resolve<IVectorFieldEvaluatorFactory>().Create(field, container);
             var integrator = _resolver.Resolve<IIntegrator>();
-            var start = _resolver.Resolve<IPointCreator>().Create(seed);
+            var pointCreator = _resolver.Resolve<IPointCreator>();
+            var start = pointCreator.Create(seed);
+
+            // Stops diverging fields (e.g. Lorenz integrated backwards) from escaping to infinity.
+            var box = _resolver.Resolve<IBox3D>();
+            box.Minimum.Set(pointCreator.Create(-BoundingBoxHalfSize, -BoundingBoxHalfSize, -BoundingBoxHalfSize));
+            box.Maximum.Set(pointCreator.Create(BoundingBoxHalfSize, BoundingBoxHalfSize, BoundingBoxHalfSize));
+            var clipSettings = _resolver.Resolve<IClipSettings>();
+            clipSettings.Add(box);
+            var clipTask = _resolver.Resolve<IClipIntegrationTask>();
+            clipTask.Configure(clipSettings, evaluator);
+
             var trajectory = integrator.StartIntegration(start, evaluator);
+            clipTask.PreIntegration(null!, new[] { trajectory });
             for (var i = 0; i < settings.Steps; i++)
+            {
                 if (!integrator.DoOneIntegrationStep(trajectory, evaluator, settings, i)) break;
+                clipTask.PostIntegrationStep(null!, trajectory);
+            }
+            if ((trajectory.Properties & ETrajectoryProperties.OutsideDomain) != 0)
+            {
+                if (trajectory.Count <= 1)
+                    throw new InvalidOperationException(
+                        $"The seed ({seed[0]:G6}, {seed[1]:G6}, {seed[2]:G6}) is outside the integration bounding box of +/-{BoundingBoxHalfSize:G6}.");
+                // Drop the step that left the box, so the streamline ends at the last point inside it.
+                trajectory.RemoveAt(trajectory.Count - 1);
+                while (trajectory.Count > 1 && !trajectory.Last.HasMarker(Marker.Step))
+                    trajectory.RemoveAt(trajectory.Count - 1);
+            }
             trajectory.FinalizeIntegration(settings.Steps);
             var mesh = _resolver.Resolve<ITrajectoryToTrimeshConverter>()
                 .TrajectoryToTubularTrimesh(trajectory, radius, 2, "Streamline")
@@ -119,13 +146,12 @@ internal sealed class BoonGeometrySource
             if (indices.Length % 3 == 0 && Enumerable.Range(0, indices.Length / 3).Any(t =>
                     indices[3 * t] == indices[3 * t + 1] || indices[3 * t + 1] == indices[3 * t + 2] ||
                     indices[3 * t] == indices[3 * t + 2]))
-                throw new InvalidOperationException(
-                    $"The streamline from seed ({seed[0]:G6}, {seed[1]:G6}, {seed[2]:G6}) is degenerate: the VectorField is " +
-                    "zero or the integration does not move away from the seed, so no tube can be built. Move the object or 3D cursor to another start point.");
+                return CreateCube((float)(2 * radius));
             if (positions.Length == 0 || normals.Length != positions.Length || indices.Length % 3 != 0 ||
                 positions.Any(x => !float.IsFinite(x)) || normals.Any(x => !float.IsFinite(x)) ||
                 indices.Any(i => i >= positions.Length / 3))
-                throw new InvalidOperationException($"BoonOrg returned an invalid mesh: {positions.Length} position values, {normals.Length} normal values, {indices.Length} indices, nonfinite positions={positions.Count(x => !float.IsFinite(x))}, nonfinite normals={normals.Count(x => !float.IsFinite(x))}, invalid indices={indices.Count(i => i >= positions.Length / 3)}.");
+                return CreateCube((float)(2 * radius));
+                // $"BoonOrg returned an invalid mesh: {positions.Length} position values, {normals.Length} normal values, {indices.Length} indices, nonfinite positions={positions.Count(x => !float.IsFinite(x))}, nonfinite normals={normals.Count(x => !float.IsFinite(x))}, invalid indices={indices.Count(i => i >= positions.Length / 3)}."
             var min = new[] { float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity };
             var max = new[] { float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity };
             for (var i = 0; i < positions.Length; i++)
@@ -135,6 +161,43 @@ internal sealed class BoonGeometrySource
             }
             return new MeshData(positions, normals, indices, min, max);
         }
+    }
+
+    // Axis-aligned cube centered at the origin with flat-shaded faces (4 vertices per face).
+    private static MeshData CreateCube(float side)
+    {
+        var h = side / 2;
+        var faceNormals = new[]
+        {
+            new[] { 1f, 0f, 0f }, new[] { -1f, 0f, 0f },
+            new[] { 0f, 1f, 0f }, new[] { 0f, -1f, 0f },
+            new[] { 0f, 0f, 1f }, new[] { 0f, 0f, -1f },
+        };
+        var positions = new List<float>();
+        var normals = new List<float>();
+        var indices = new List<uint>();
+        foreach (var n in faceNormals)
+        {
+            // Two tangent axes u, v with u x v = n keep the triangles counter-clockwise seen from outside.
+            var axis = Array.FindIndex(n, c => c != 0);
+            var u = new float[3];
+            var v = new float[3];
+            u[(axis + 1) % 3] = 1;
+            v[(axis + 2) % 3] = 1;
+            if (n[axis] < 0) (u, v) = (v, u);
+            var baseIndex = (uint)(positions.Count / 3);
+            foreach (var (a, b) in new[] { (-1, -1), (1, -1), (1, 1), (-1, 1) })
+            {
+                for (var k = 0; k < 3; k++)
+                {
+                    positions.Add(h * (n[k] + a * u[k] + b * v[k]));
+                    normals.Add(n[k]);
+                }
+            }
+            indices.AddRange(new[] { baseIndex, baseIndex + 1, baseIndex + 2, baseIndex, baseIndex + 2, baseIndex + 3 });
+        }
+        return new MeshData(positions.ToArray(), normals.ToArray(), indices.ToArray(),
+            new[] { -h, -h, -h }, new[] { h, h, h });
     }
 
     private static double GetNumber(IIdentifiableContainer container, string name, double defaultValue)

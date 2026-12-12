@@ -9,7 +9,7 @@ version 3 of the [Streamline protocol](docs/PROTOCOL.md).
 Requires the .NET 10 SDK or newer.
 
 ```powershell
-dotnet run --project C:\Development\BoonOrg.StreamlineBuilder -- --file C:\Development\BoonOrg.StreamlineBuilder\examples\lorenz.i --port 48750
+dotnet run --project .\BoonOrg.StreamlineBuilder.csproj -- --file .\examples\lorenz.i --port 48750
 ```
 
 Stop with Ctrl+C. ImageSharp 4 is required by the BoonOrg add-ins; Release
@@ -46,11 +46,16 @@ part of the protocol.
 
 The first request for an object name registers its world-space seed. Moving
 the object later does not change the seed; renaming it creates a new one.
-The client preserves the seed for reconnects. Design-mode bounds are computed
-from the real mesh and therefore require a full integration.
+The client preserves the seed for reconnects. Design mode shows a sphere at
+the seed with the tube radius and does not integrate the streamline. Rendered
+meshes are cached by name and reused until time, integration parameters, or
+the input file changes.
 
 ## Tests
 
 Run the server with `tests\time-field.i` and a port, then run
 `powershell -ExecutionPolicy Bypass -File tests\protocol.ps1 -Port <port>`. The plugin's `scripts\test_streamline.py`
 exercises the same test field in Blender.
+
+After building, run `powershell -ExecutionPolicy Bypass -File tests\cache.ps1`
+to check cache reuse and invalidation.

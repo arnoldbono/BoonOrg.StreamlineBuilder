@@ -8,6 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Remove="tests\cache-test.cs" />
     <PackageReference Include="BoonOrg.Core" Version="1.7.0" />
     <PackageReference Include="BoonOrg.Bfcs" Version="1.6.0" />
     <PackageReference Include="SixLabors.ImageSharp" Version="4.1.4" />

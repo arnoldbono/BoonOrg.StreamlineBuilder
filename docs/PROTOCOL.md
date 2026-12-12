@@ -60,4 +60,6 @@ plugin converts positions and normals into object-local space. Indices must be
 
 ## Bounds (type 2)
 
-Header only. The Plugin builds the design-mode box from `boundsMin`/`boundsMax`.
+Header only. The Builder returns the bounds of a sphere centered on the registered
+seed with radius `TubeRadius`, without integrating. The Plugin builds the
+design-mode sphere from `boundsMin`/`boundsMax`.

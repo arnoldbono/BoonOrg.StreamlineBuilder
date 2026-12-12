@@ -82,7 +82,9 @@ internal sealed class StreamlineServer(BoonGeometrySource source, int port)
                     MeshData mesh;
                     try
                     {
-                        mesh = source.GetMesh(time, seed, stepSize, (int)steps);
+                        mesh = type == 2
+                            ? source.GetBounds(time, seed)
+                            : source.GetMesh(name, time, seed, stepSize, (int)steps);
                     }
                     catch (Exception e)
                     {

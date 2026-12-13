@@ -1,4 +1,4 @@
-# Streamline wire protocol (version 3)
+# Streamline wire protocol (versions 3 and 4)
 
 Plugin = TCP client (inside Blender), Builder = TCP server. Localhost only
 (Builder binds `127.0.0.1`, default port `48750`). One persistent connection,
@@ -63,3 +63,106 @@ plugin converts positions and normals into object-local space. Indices must be
 Header only. The Builder returns the bounds of a sphere centered on the registered
 seed with radius `TubeRadius`, without integrating. The Plugin builds the
 design-mode sphere from `boundsMin`/`boundsMax`.
+
+# Version 4: incremental geometry
+
+> Status: implemented by the Builder. The plugin still sends version 3.
+> Everything not listed below is unchanged from version 3. The Builder accepts both
+> versions on one connection and answers in the version of the request. Type 3 is
+> not part of version 3 and gets status `2`.
+
+Version 4 lets the plugin ask for **only what is new** when the integration time
+(and with it the step count) grows, instead of receiving the whole mesh again.
+
+## Append-only meshes
+
+For a streamline whose script does not reference `t`, the mesh is append-only:
+extending the trajectory never changes an existing vertex, normal or triangle. It
+adds whole tube rings after the last ring, plus the triangles that connect the
+old last ring to the first new ring. Those connecting triangles reference the 12
+vertices of the old last ring, so the delta carries **absolute** indices into the
+full mesh and the last ring is not sent again. The Builder numbers vertices and
+triangles in order of creation and never reorders them. Applying every delta in
+order gives exactly the mesh a full request returns.
+
+A **mesh lineage** is a sequence of meshes of one object name in which each mesh
+extends the previous one. The Builder identifies a lineage by a 64-bit `meshId`
+(never `0`). Ids start at a random value, so a restarted Builder does not reuse
+an id a plugin still holds. The Builder starts a new lineage whenever the
+append-only property cannot be guaranteed: the script references `t` and the time
+changed, the seed, step size, tube settings or input file changed, the time moved
+backwards so the step count shrank, the streamline became a fallback cube, a
+request failed, or the Builder was restarted.
+
+## Request (84-byte header followed by name)
+
+Same as version 3, with three additional fields after `steps`:
+
+| Offset | Type | Field         | Notes |
+|-------:|------|---------------|-------|
+| 0–67   |      |               | as in version 3, `version` = `4` |
+| 8      | u32  | type          | `1` = Geometry, `2` = Bounds, `3` = GeometryDelta |
+| 68     | u32  | knownVertices | vertices the plugin already holds for `meshId`; `0` for types 1 and 2 |
+| 72     | u32  | knownTriangles| triangles the plugin already holds for `meshId`; `0` for types 1 and 2 |
+| 76     | u64  | meshId        | lineage the plugin holds; `0` = none (types 1 and 2 must send `0`) |
+
+The 84-byte header is immediately followed by `nameBytes` bytes of UTF-8. The
+seed registration and the animated step scaling (`steps * time / 20`) behave as
+in version 3. A request with type 1 or 2 must send `knownVertices`,
+`knownTriangles` and `meshId` as `0`, and a type 3 request with `meshId = 0` must
+send both counts as `0`. Otherwise the status is `1`.
+
+## Response header (72 bytes)
+
+Same first 48 bytes as version 3, followed by:
+
+| Offset | Type | Field             | Notes |
+|-------:|------|-------------------|-------|
+| 48     | u64  | meshId            | lineage of the returned mesh; `0` for Bounds |
+| 56     | u32  | flags             | bit 0 = `replace`; other bits are `0` |
+| 60     | u32  | baseVertexCount   | vertices the plugin already holds and keeps |
+| 64     | u32  | baseTriangleCount | triangles the plugin already holds and keeps |
+| 68     | u32  | reserved          | `0` |
+
+For types 1 and 2 the extension fields are `0`. If `status != 0` no payload
+follows and the extension fields are `0`.
+
+## GeometryDelta payload (type 3, status 0)
+
+`vertexCount` and `triangleCount` in the header are the numbers of **new**
+vertices and triangles. The payload has the layout of the Geometry payload:
+
+1. `f32[3 * vertexCount]` positions of vertices `baseVertexCount ..`
+2. `f32[3 * vertexCount]` normals of those vertices
+3. `u32[3 * triangleCount]` triangles `baseTriangleCount ..`
+
+Indices are absolute and must be `< baseVertexCount + vertexCount`. `boundsMin`
+and `boundsMax` always describe the **complete** mesh after applying the delta.
+An empty delta (`vertexCount == triangleCount == 0`) is valid and means nothing
+changed, for example when the same time is requested twice or the trajectory has
+left the integration bounding box.
+
+The Builder answers with an extension of the client's mesh when `meshId`
+equals its current lineage and `knownVertices` and `knownTriangles` are counts it
+reported before for that lineage (the totals after any earlier response). Then
+`replace` is `0`, `baseVertexCount = knownVertices`,
+`baseTriangleCount = knownTriangles`, and `meshId` is echoed. In every other
+case (`meshId` is `0` or unknown, counts the Builder never reported, new lineage)
+it answers with the complete mesh: `replace` is `1`, both base counts are `0`, and
+`meshId` is the current lineage. A type 3 request with `meshId = 0` is therefore a
+full geometry request that also starts a lineage. For scripts that reference `t`
+every time change starts a new lineage, so the answer is always the complete mesh.
+
+## Plugin behavior
+
+- Remember `meshId`, vertex count and triangle count per object. Send them with
+  every type 3 request.
+- On `replace = 0` verify `baseVertexCount`/`baseTriangleCount` equal the held
+  counts and `meshId` equals the held id, append the new data and update the
+  counts. Anything else is a protocol error: drop the mesh and request again with
+  `meshId = 0`.
+- On `replace = 1` clear the mesh and apply the payload as a full mesh.
+- New triangles may use vertices the plugin already holds (the old last ring), so
+  validate their indices against the *total* vertex count.
+- Apply the existing mesh limits to the *total* counts, not only to the delta.
+- Version 3 types stay available, so a plugin may always fall back to type 1.

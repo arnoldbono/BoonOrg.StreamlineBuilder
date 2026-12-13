@@ -42,30 +42,37 @@ internal sealed class StreamlineServer(BoonGeometrySource source, int port)
                     var nameLength = BitConverter.ToUInt32(header, 24);
                     var flags = BitConverter.ToUInt32(header, 28);
                     var time = BitConverter.ToDouble(header, 16);
+                    var version = BitConverter.ToUInt32(header, 4);
                     if (BitConverter.ToUInt32(header, 0) != 0x51524C53 ||
-                        BitConverter.ToUInt32(header, 4) != 3 || BitConverter.ToUInt32(header, 12) != 0 ||
+                        version is not (3 or 4) || BitConverter.ToUInt32(header, 12) != 0 ||
                         nameLength is 0 or > 1024 || flags > 1 || !double.IsFinite(time))
                     {
-                        WriteHeader(stream, 1, type, null);
+                        WriteHeader(stream, version is 3 or 4 ? version : 3, 1, type, null);
                         return;
                     }
                     var integration = new byte[12];
                     if (!await ReadExactly(stream, integration, cancellation)) return;
                     var stepSize = BitConverter.ToDouble(integration, 0);
                     var steps = BitConverter.ToUInt32(integration, 8);
+                    // Version 4 adds the mesh the client holds: knownVertices, knownTriangles, meshId.
+                    var extension = new byte[16];
+                    if (version == 4 && !await ReadExactly(stream, extension, cancellation)) return;
+                    var knownVertices = BitConverter.ToUInt32(extension, 0);
+                    var knownTriangles = BitConverter.ToUInt32(extension, 4);
+                    var meshId = BitConverter.ToUInt64(extension, 8);
                     var nameBytes = new byte[nameLength];
                     if (!await ReadExactly(stream, nameBytes, cancellation)) return;
                     if (!double.IsFinite(stepSize) || stepSize == 0 || steps is 0 or > int.MaxValue)
                     {
-                        WriteHeader(stream, 1, type, null);
+                        WriteHeader(stream, version, 1, type, null);
                         continue;
                     }
                     var name = Utf8.GetString(nameBytes);
-                    if (name.Contains('\0')) { WriteHeader(stream, 1, type, null); return; }
+                    if (name.Contains('\0')) { WriteHeader(stream, version, 1, type, null); return; }
                     var proposedSeed = new[] { BitConverter.ToDouble(header, 32), BitConverter.ToDouble(header, 40), BitConverter.ToDouble(header, 48) };
                     if (flags == 1 && !proposedSeed.All(double.IsFinite))
                     {
-                        WriteHeader(stream, 1, type, null);
+                        WriteHeader(stream, version, 1, type, null);
                         continue;
                     }
                     double[]? seed;
@@ -77,27 +84,41 @@ internal sealed class StreamlineServer(BoonGeometrySource source, int port)
                             _seeds.Add(name, seed);
                         }
                     }
-                    if (seed == null) { WriteHeader(stream, 1, type, null); continue; }
-                    if (type is not (1 or 2)) { WriteHeader(stream, 2, type, null); continue; }
-                    MeshData mesh;
+                    if (seed == null) { WriteHeader(stream, version, 1, type, null); continue; }
+                    if (type is not (1 or 2 or 3) || (type == 3 && version == 3))
+                    {
+                        WriteHeader(stream, version, 2, type, null);
+                        continue;
+                    }
+                    // A delta request without a mesh id cannot claim to hold any vertices; other requests hold none.
+                    if (type == 3 ? meshId == 0 && (knownVertices != 0 || knownTriangles != 0)
+                                  : meshId != 0 || knownVertices != 0 || knownTriangles != 0)
+                    {
+                        WriteHeader(stream, version, 1, type, null);
+                        continue;
+                    }
+                    MeshResult result;
                     try
                     {
-                        mesh = type == 2
-                            ? source.GetBounds(time, seed)
-                            : source.GetMesh(name, time, seed, stepSize, (int)steps);
+                        result = type switch
+                        {
+                            2 => new MeshResult(0, false, 0, 0, source.GetBounds(time, seed)),
+                            1 => new MeshResult(0, false, 0, 0, source.GetMesh(name, time, seed, stepSize, (int)steps)),
+                            _ => source.GetMeshDelta(name, time, seed, stepSize, (int)steps, meshId, knownVertices, knownTriangles),
+                        };
                     }
                     catch (Exception e)
                     {
                         Console.Error.WriteLine($"Streamline '{name}': {e}");
-                        WriteHeader(stream, 3, type, null);
+                        WriteHeader(stream, version, 3, type, null);
                         continue;
                     }
-                    WriteHeader(stream, 0, type, mesh);
-                    if (type == 1)
+                    WriteHeader(stream, version, 0, type, result);
+                    if (type != 2)
                     {
-                        stream.Write(MemoryMarshal.AsBytes(mesh.Positions.AsSpan()));
-                        stream.Write(MemoryMarshal.AsBytes(mesh.Normals.AsSpan()));
-                        stream.Write(MemoryMarshal.AsBytes(mesh.Indices.AsSpan()));
+                        stream.Write(MemoryMarshal.AsBytes(result.Mesh.Positions.Span));
+                        stream.Write(MemoryMarshal.AsBytes(result.Mesh.Normals.Span));
+                        stream.Write(MemoryMarshal.AsBytes(result.Mesh.Indices.Span));
                     }
                 }
             }
@@ -120,17 +141,19 @@ internal sealed class StreamlineServer(BoonGeometrySource source, int port)
         return true;
     }
 
-    private static void WriteHeader(Stream stream, uint status, uint type, MeshData? mesh)
+    // Version 3 responses are 48 bytes; version 4 appends meshId, flags (bit 0 = replace), base counts and a reserved word.
+    private static void WriteHeader(Stream stream, uint version, uint status, uint type, MeshResult? result)
     {
-        Span<byte> header = stackalloc byte[48];
+        Span<byte> header = stackalloc byte[version == 4 ? 72 : 48];
         header.Clear();
         BitConverter.TryWriteBytes(header[..4], 0x53524C53u);
-        BitConverter.TryWriteBytes(header.Slice(4, 4), 3u);
+        BitConverter.TryWriteBytes(header.Slice(4, 4), version);
         BitConverter.TryWriteBytes(header.Slice(8, 4), status);
         BitConverter.TryWriteBytes(header.Slice(12, 4), type);
-        if (mesh != null)
+        if (result != null)
         {
-            if (type == 1)
+            var mesh = result.Mesh;
+            if (type != 2)
             {
                 BitConverter.TryWriteBytes(header.Slice(16, 4), (uint)(mesh.Positions.Length / 3));
                 BitConverter.TryWriteBytes(header.Slice(20, 4), (uint)(mesh.Indices.Length / 3));
@@ -139,6 +162,13 @@ internal sealed class StreamlineServer(BoonGeometrySource source, int port)
             {
                 BitConverter.TryWriteBytes(header.Slice(24 + i * 4, 4), mesh.Min[i]);
                 BitConverter.TryWriteBytes(header.Slice(36 + i * 4, 4), mesh.Max[i]);
+            }
+            if (version == 4)
+            {
+                BitConverter.TryWriteBytes(header.Slice(48, 8), result.MeshId);
+                BitConverter.TryWriteBytes(header.Slice(56, 4), result.Replace ? 1u : 0u);
+                BitConverter.TryWriteBytes(header.Slice(60, 4), result.BaseVertexCount);
+                BitConverter.TryWriteBytes(header.Slice(64, 4), result.BaseTriangleCount);
             }
         }
         stream.Write(header);

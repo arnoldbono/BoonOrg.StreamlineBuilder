@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -38,19 +39,19 @@ Check(!ReferenceEquals(seeded, Mesh("a", time: 1, point: new double[] { 2, 0, 0 
 
 object? Trajectory(string name)
 {
-    var cache = (IDictionary)type.GetField("_trajectories", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(source)!;
+    var cache = (IDictionary)type.GetField("_lineages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(source)!;
     var entry = cache[name];
     return entry?.GetType().GetProperty("Trajectory")!.GetValue(entry);
 }
+Array Values(object mesh, string name)
+{
+    var value = mesh.GetType().GetProperty(name)!.GetValue(mesh)!;
+    return value as Array ?? (Array)value.GetType().GetMethod("ToArray", Type.EmptyTypes)!.Invoke(value, null)!;
+}
 void SameMesh(object actual, object expected, string description)
 {
-    var meshType = actual.GetType();
     foreach (var name in new[] { "Positions", "Normals", "Indices", "Min", "Max" })
-    {
-        var a = (Array)meshType.GetProperty(name)!.GetValue(actual)!;
-        var b = (Array)meshType.GetProperty(name)!.GetValue(expected)!;
-        Check(a.Cast<object>().SequenceEqual(b.Cast<object>()), $"{description}: {name}");
-    }
+        Check(Values(actual, name).Cast<object>().SequenceEqual(Values(expected, name).Cast<object>()), $"{description}: {name}");
 }
 object FreshMesh(string name, double time, double[] point, double step, int steps)
 {
@@ -95,3 +96,43 @@ Check(clippedTrajectory != null &&
 var clipped = Mesh("clipped", time: 8, point: nearBoundary, step: 0.001, steps: 100);
 Check(ReferenceEquals(clippedTrajectory, Trajectory("clipped")), "clipped trajectory remains cached");
 SameMesh(clipped, FreshMesh("fresh", 8, nearBoundary, 0.001, 100), "clipped trajectory stays intact on extension");
+
+// A client that applies every delta must end up with exactly the mesh a fresh integration produces.
+File.WriteAllText(script, "var: VectorField = [-y, x, 1];\nvar: Adaptive = 1;\nvar: TubeRadius = 0.05;\n");
+var getDelta = type.GetMethod("GetMeshDelta")!;
+T Prop<T>(object target, string property) => (T)target.GetType().GetProperty(property)!.GetValue(target)!;
+object Delta(double time, ulong id, int vertices, int triangles) =>
+    getDelta.Invoke(source, new object[] { "client", time, seed, 0.01, 100, id, (uint)vertices, (uint)triangles })!;
+ulong heldId = 0;
+var positions = new List<float>();
+var normals = new List<float>();
+var indices = new List<uint>();
+var replaced = new List<bool>();
+foreach (var time in new[] { 2.0, 4, 4, 6, 10, 10.5, 3, 12 })
+{
+    var result = Delta(time, heldId, positions.Count / 3, indices.Count / 3);
+    var mesh = Prop<object>(result, "Mesh");
+    var replace = Prop<bool>(result, "Replace");
+    replaced.Add(replace);
+    if (replace)
+    {
+        Check(Prop<uint>(result, "BaseVertexCount") == 0 && Prop<uint>(result, "BaseTriangleCount") == 0, $"t={time}: replace holds nothing");
+        positions.Clear(); normals.Clear(); indices.Clear();
+    }
+    else
+        Check(Prop<ulong>(result, "MeshId") == heldId && Prop<uint>(result, "BaseVertexCount") == positions.Count / 3 &&
+              Prop<uint>(result, "BaseTriangleCount") == indices.Count / 3, $"t={time}: delta continues the held mesh");
+    positions.AddRange((float[])Values(mesh, "Positions"));
+    normals.AddRange((float[])Values(mesh, "Normals"));
+    indices.AddRange((uint[])Values(mesh, "Indices"));
+    heldId = Prop<ulong>(result, "MeshId");
+    var fresh = FreshMesh("fresh", time, seed, 0.01, 100);
+    Check(positions.SequenceEqual((float[])Values(fresh, "Positions")) && normals.SequenceEqual((float[])Values(fresh, "Normals")) &&
+          indices.SequenceEqual((uint[])Values(fresh, "Indices")), $"t={time}: client mesh equals a fresh mesh");
+    Check(Values(mesh, "Min").Cast<float>().SequenceEqual((float[])Values(fresh, "Min")) &&
+          Values(mesh, "Max").Cast<float>().SequenceEqual((float[])Values(fresh, "Max")), $"t={time}: bounds describe the complete mesh");
+}
+Check(replaced.SequenceEqual(new[] { true, false, false, false, false, false, true, false }),
+    "only the first request and the rewind replace the mesh");
+Check(Prop<bool>(Delta(12, heldId + 1, positions.Count / 3, indices.Count / 3), "Replace"), "unknown mesh id replaces the mesh");
+Check(Prop<bool>(Delta(12, heldId, positions.Count / 3 - 1, indices.Count / 3), "Replace"), "unreported counts replace the mesh");

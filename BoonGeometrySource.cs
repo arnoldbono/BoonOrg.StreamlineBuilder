@@ -23,8 +23,8 @@ internal sealed class BoonGeometrySource
     private readonly string _file;
     private readonly IResolver _resolver;
     private readonly object _lock = new();
-    private readonly Dictionary<string, CachedMesh> _meshes = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, CachedTrajectory> _trajectories = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Lineage> _lineages = new(StringComparer.Ordinal);
+    private ulong _lastMeshId = (ulong)Random.Shared.NextInt64(1, long.MaxValue / 2);
 
     public BoonGeometrySource(string file)
     {
@@ -97,49 +97,78 @@ internal sealed class BoonGeometrySource
             if (min.Any(value => !float.IsFinite(value)) || max.Any(value => !float.IsFinite(value)) ||
                 min.Zip(max).Any(pair => pair.First >= pair.Second))
                 throw new InvalidOperationException("The seed and TubeRadius cannot be represented as valid bounds.");
-            return new MeshData([], [], [], min, max);
+            return new MeshData(Array.Empty<float>(), Array.Empty<float>(), Array.Empty<uint>(), min, max);
         }
     }
 
+    // The complete mesh of the current lineage for this name.
     public MeshData GetMesh(string name, double time, double[] seed, double stepSize, int steps)
+    {
+        lock (_lock) return Update(name, time, seed, stepSize, steps).GetFull();
+    }
+
+    // The part of the mesh the client does not have yet, or the complete mesh when the client's mesh cannot be extended.
+    public MeshResult GetMeshDelta(string name, double time, double[] seed, double stepSize, int steps,
+        ulong meshId, uint knownVertices, uint knownTriangles)
     {
         lock (_lock)
         {
-            var scaledSteps = Math.Max(1, Math.Round(steps * time / 20.0));
-            if (!double.IsFinite(scaledSteps) || scaledSteps > int.MaxValue)
-                throw new InvalidOperationException("The animated integration step count exceeds the supported range.");
-            steps = (int)scaledSteps;
-            var fileBytes = File.ReadAllBytes(_file);
-            var fileHash = Convert.ToHexString(SHA256.HashData(fileBytes));
-            var parameters = new MeshParameters(time, seed[0], seed[1], seed[2], stepSize, steps, fileHash);
-            _meshes.TryGetValue(name, out var cached);
-            if (cached != null && cached.Parameters == parameters)
-                return cached.Mesh;
-
-            var script = Regex.Replace(Encoding.UTF8.GetString(fileBytes), @"(?m)^[ \t]*#[^\r\n]*", "");
-            var dependsOnTime = Regex.IsMatch(script, @"\bt\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-            if (!dependsOnTime && cached != null && cached.Parameters == parameters with { Time = cached.Parameters.Time })
-                return cached.Mesh;
-            var trajectoryParameters = new TrajectoryParameters(
-                dependsOnTime ? time : null, seed[0], seed[1], seed[2], stepSize, fileHash);
-            _trajectories.Remove(name, out var previous);
-            if (previous != null && (previous.Parameters != trajectoryParameters || previous.Steps > steps))
-                previous = null;
-            var (mesh, trajectory) = ComputeMesh(time, seed, stepSize, steps, previous?.Trajectory, previous?.Steps ?? 0);
-            if (fileHash == Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(_file))))
-            {
-                _meshes[name] = new CachedMesh(parameters, mesh);
-                if (trajectory != null)
-                    _trajectories[name] = new CachedTrajectory(trajectoryParameters, steps, trajectory);
-            }
-            else
-                _meshes.Remove(name);
-            return mesh;
+            var lineage = Update(name, time, seed, stepSize, steps);
+            if (meshId == lineage.Id && lineage.Boundaries.Contains((knownVertices, knownTriangles)))
+                return new MeshResult(lineage.Id, false, knownVertices, knownTriangles,
+                    lineage.GetDelta(knownVertices, knownTriangles));
+            return new MeshResult(lineage.Id, true, 0, 0, lineage.GetFull());
         }
     }
 
-    private (MeshData Mesh, ITrajectory3D? Trajectory) ComputeMesh(
-        double time, double[] seed, double stepSize, int steps, ITrajectory3D? trajectory, int previousSteps)
+    private Lineage Update(string name, double time, double[] seed, double stepSize, int steps)
+    {
+        var scaledSteps = Math.Max(1, Math.Round(steps * time / 20.0));
+        if (!double.IsFinite(scaledSteps) || scaledSteps > int.MaxValue)
+            throw new InvalidOperationException("The animated integration step count exceeds the supported range.");
+        steps = (int)scaledSteps;
+        var fileBytes = File.ReadAllBytes(_file);
+        var fileHash = Convert.ToHexString(SHA256.HashData(fileBytes));
+        var parameters = new MeshParameters(time, seed[0], seed[1], seed[2], stepSize, steps, fileHash);
+        _lineages.TryGetValue(name, out var lineage);
+        if (lineage != null && lineage.Parameters == parameters)
+            return lineage;
+
+        var script = Regex.Replace(Encoding.UTF8.GetString(fileBytes), @"(?m)^[ \t]*#[^\r\n]*", "");
+        var dependsOnTime = Regex.IsMatch(script, @"\bt\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (!dependsOnTime && lineage != null && lineage.Parameters == parameters with { Time = lineage.Parameters.Time })
+            return lineage;
+        var trajectoryParameters = new TrajectoryParameters(
+            dependsOnTime ? time : null, seed[0], seed[1], seed[2], stepSize, fileHash);
+        var extend = lineage is { Trajectory: not null, Continuation: not null } &&
+                     lineage.TrajectoryParameters == trajectoryParameters && lineage.Steps <= steps;
+
+        // The lineage is dropped while it is modified, so a failure never leaves a half-extended mesh in the cache.
+        _lineages.Remove(name);
+        var computed = ComputeMesh(time, seed, stepSize, steps,
+            extend ? lineage!.Trajectory : null, extend ? lineage!.Steps : 0, extend ? lineage!.Continuation : null);
+        if (computed.IsCube || !extend)
+        {
+            if (computed.Delta == null)
+                throw new InvalidOperationException("The streamline did not produce a mesh.");
+            lineage = new Lineage(NewMeshId(), trajectoryParameters);
+        }
+        lineage!.Parameters = parameters;
+        lineage.Steps = steps;
+        lineage.Trajectory = computed.Trajectory;
+        lineage.Continuation = computed.Continuation;
+        if (computed.Delta != null)
+            lineage.Append(computed.Delta);
+        if (fileHash == Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(_file))))
+            _lineages[name] = lineage;
+        return lineage;
+    }
+
+    // Identifiers start at a random value so that a restarted Builder never matches a mesh id held by a client.
+    private ulong NewMeshId() => ++_lastMeshId;
+
+    private Computed ComputeMesh(double time, double[] seed, double stepSize, int steps, ITrajectory3D? trajectory,
+        int previousSteps, TubeContinuation? continuation)
     {
         var container = Load(time);
         var field = container.FindByName<IEVector3D>("VectorField");
@@ -164,7 +193,7 @@ internal sealed class BoonGeometrySource
         // whose triangles all repeat vertices. Blender crashes on those, so return a cube instead.
         var fieldAtSeed = evaluator.Evaluate(start.Clone())?.ToPoint();
         if (fieldAtSeed != null && fieldAtSeed.Length < MinimumFieldMagnitude)
-            return (CreateCube((float)(2 * radius)), null);
+            return new Computed(CreateCube((float)(2 * radius)), null, null, true);
 
         // Stops diverging fields (e.g. Lorenz integrated backwards) from escaping to infinity.
         var box = _resolver.Resolve<IBox3D>();
@@ -194,9 +223,14 @@ internal sealed class BoonGeometrySource
                 trajectory.RemoveAt(trajectory.Count - 1);
         }
         trajectory.FinalizeIntegration(settings.Steps);
+        // Only the part of the trajectory after the continuation is tubed. Without new steps there is nothing to add.
+        if (trajectory.Count - 1 <= (continuation?.ResumePointIndex ?? 0))
+            return new Computed(null, trajectory, continuation, false);
+        var extending = continuation != null;
         var mesh = _resolver.Resolve<ITrajectoryToTrimeshConverter>()
-            .TrajectoryToTubularTrimesh(trajectory, radius, 2, "Streamline")
-            ?? throw new InvalidOperationException("The streamline did not produce a mesh.");
+            .TrajectoryToTubularTrimesh(trajectory, radius, 2, "Streamline", ref continuation);
+        if (mesh == null || (extending && mesh.TriangleCount == 0))
+            return new Computed(null, trajectory, continuation, false);
         var positions = mesh.Vertices.SelectMany(p => new[] { (float)p.X, (float)p.Y, (float)p.Z }).ToArray();
         var meshNormals = _resolver.Resolve<ITrimeshPropertyNormalsService>().GetNormals(mesh)
             ?? throw new InvalidOperationException("BoonOrg returned a mesh without normals.");
@@ -205,7 +239,7 @@ internal sealed class BoonGeometrySource
         if (positions.Length == 0 || normals.Length != positions.Length || indices.Length % 3 != 0 ||
             positions.Any(x => !float.IsFinite(x)) || normals.Any(x => !float.IsFinite(x)) ||
             indices.Any(i => i >= positions.Length / 3))
-            return (CreateCube((float)(2 * radius)), trajectory);
+            return new Computed(CreateCube((float)(2 * radius)), null, null, true);
         // $"BoonOrg returned an invalid mesh: {positions.Length} position values, {normals.Length} normal values, {indices.Length} indices, nonfinite positions={positions.Count(x => !float.IsFinite(x))}, nonfinite normals={normals.Count(x => !float.IsFinite(x))}, invalid indices={indices.Count(i => i >= positions.Length / 3)}."
         var min = new[] { float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity };
         var max = new[] { float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity };
@@ -214,7 +248,7 @@ internal sealed class BoonGeometrySource
             min[i % 3] = Math.Min(min[i % 3], positions[i]);
             max[i % 3] = Math.Max(max[i % 3], positions[i]);
         }
-        return (new MeshData(positions, normals, indices, min, max), trajectory);
+        return new Computed(new MeshData(positions, normals, indices, min, max), trajectory, continuation, false);
     }
 
     private static double GetRadius(IIdentifiableContainer container)
@@ -272,9 +306,122 @@ internal sealed class BoonGeometrySource
     }
 
     private sealed record MeshParameters(double Time, double X, double Y, double Z, double StepSize, int Steps, string FileHash);
-    private sealed record CachedMesh(MeshParameters Parameters, MeshData Mesh);
     private sealed record TrajectoryParameters(double? Time, double X, double Y, double Z, double StepSize, string FileHash);
-    private sealed record CachedTrajectory(TrajectoryParameters Parameters, int Steps, ITrajectory3D Trajectory);
+    // Delta holds new vertices and triangles with indices local to the delta, or is null when nothing was added.
+    private sealed record Computed(MeshData? Delta, ITrajectory3D? Trajectory, TubeContinuation? Continuation, bool IsCube);
+
+    // A mesh that only grows: every update appends vertices and triangles and never changes existing ones.
+    private sealed class Lineage(ulong id, TrajectoryParameters trajectoryParameters)
+    {
+        // The tube repeats the 12 vertices of its last ring in every extension.
+        private const int RingVertices = 12;
+
+        private readonly Buffer<float> _positions = new();
+        private readonly Buffer<float> _normals = new();
+        private readonly Buffer<uint> _indices = new();
+        private Dictionary<(float, float, float), uint>? _lastRing;
+        private float[] _min = [float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity];
+        private float[] _max = [float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity];
+        private MeshData? _full;
+
+        public ulong Id { get; } = id;
+        public TrajectoryParameters TrajectoryParameters { get; } = trajectoryParameters;
+        public MeshParameters Parameters { get; set; } = null!;
+        public int Steps { get; set; }
+        public ITrajectory3D? Trajectory { get; set; }
+        public TubeContinuation? Continuation { get; set; }
+        // Vertex and triangle counts that a client can hold after any response.
+        public HashSet<(uint Vertices, uint Triangles)> Boundaries { get; } = [];
+        public int VertexCount => _positions.Count / 3;
+        public int TriangleCount => _indices.Count / 3;
+
+        public MeshData GetFull() => _full ??= new MeshData(
+            _positions.Slice(0), _normals.Slice(0), _indices.Slice(0), _min, _max);
+
+        public MeshData GetDelta(uint knownVertices, uint knownTriangles) => new(
+            _positions.Slice(3 * (int)knownVertices), _normals.Slice(3 * (int)knownVertices),
+            _indices.Slice(3 * (int)knownTriangles), _min, _max);
+
+        public void Append(MeshData delta)
+        {
+            var positions = delta.Positions.Span;
+            var normals = delta.Normals.Span;
+            var vertexCount = positions.Length / 3;
+            var map = new uint[vertexCount];
+            var newPositions = new float[positions.Length];
+            var newNormals = new float[positions.Length];
+            var baseVertex = VertexCount;
+            var added = 0;
+            for (var v = 0; v < vertexCount; v++)
+            {
+                // A vertex of the previous last ring is already part of the mesh.
+                if (_lastRing != null && _lastRing.TryGetValue((positions[3 * v], positions[3 * v + 1], positions[3 * v + 2]), out var existing))
+                {
+                    map[v] = existing;
+                    continue;
+                }
+                map[v] = checked((uint)(baseVertex + added));
+                positions.Slice(3 * v, 3).CopyTo(newPositions.AsSpan(3 * added));
+                normals.Slice(3 * v, 3).CopyTo(newNormals.AsSpan(3 * added));
+                added++;
+            }
+            var indices = delta.Indices.Span;
+            var newIndices = new uint[indices.Length];
+            for (var i = 0; i < indices.Length; i++)
+                newIndices[i] = map[indices[i]];
+            _positions.Append(newPositions.AsSpan(0, 3 * added));
+            _normals.Append(newNormals.AsSpan(0, 3 * added));
+            _indices.Append(newIndices);
+            _min = _min.Zip(delta.Min, Math.Min).ToArray();
+            _max = _max.Zip(delta.Max, Math.Max).ToArray();
+            _full = null;
+            UpdateLastRing();
+            Boundaries.Add(((uint)VertexCount, (uint)TriangleCount));
+        }
+
+        // The last row of 12 quads is (i1, i2, i3), (i3, i2, i4) per quad, where i3 and i4 lie on the last ring.
+        private void UpdateLastRing()
+        {
+            _lastRing = null;
+            if (TriangleCount < 2 * RingVertices) return;
+            var indices = _indices.Slice(0).Span;
+            var positions = _positions.Slice(0).Span;
+            var ring = new Dictionary<(float, float, float), uint>();
+            for (var triangle = TriangleCount - 2 * RingVertices; triangle < TriangleCount; triangle++)
+            {
+                var index = indices[3 * triangle + 2];
+                ring[(positions[3 * (int)index], positions[3 * (int)index + 1], positions[3 * (int)index + 2])] = index;
+            }
+            _lastRing = ring;
+        }
+    }
+
+    private sealed class Buffer<T>
+    {
+        private T[] _items = [];
+
+        public int Count { get; private set; }
+
+        public void Append(ReadOnlySpan<T> values)
+        {
+            if (Count + values.Length > _items.Length)
+            {
+                // Earlier slices keep pointing at the old array, which stays valid.
+                var larger = new T[Math.Max(Count + values.Length, _items.Length * 2)];
+                _items.AsSpan(0, Count).CopyTo(larger);
+                _items = larger;
+            }
+            values.CopyTo(_items.AsSpan(Count));
+            Count += values.Length;
+        }
+
+        public ReadOnlyMemory<T> Slice(int start) => _items.AsMemory(start, Count - start);
+    }
 }
 
-internal sealed record MeshData(float[] Positions, float[] Normals, uint[] Indices, float[] Min, float[] Max);
+internal sealed record MeshData(ReadOnlyMemory<float> Positions, ReadOnlyMemory<float> Normals,
+    ReadOnlyMemory<uint> Indices, float[] Min, float[] Max);
+
+// BaseVertexCount and BaseTriangleCount are what the client keeps; Mesh holds the new vertices and triangles
+// (all of them when Replace is set) and the bounds of the complete mesh.
+internal sealed record MeshResult(ulong MeshId, bool Replace, uint BaseVertexCount, uint BaseTriangleCount, MeshData Mesh);

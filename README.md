@@ -2,7 +2,8 @@
 
 A .NET 10 localhost TCP server that uses BoonOrg.Bfcs to integrate a vector
 field and convert each trajectory to a tubular triangle mesh. It implements
-version 3 of the [Streamline protocol](docs/PROTOCOL.md).
+versions 3 and 4 of the [Streamline protocol](docs/PROTOCOL.md); version 4 adds
+incremental geometry (see below).
 
 ## Run
 
@@ -49,12 +50,15 @@ part of the protocol.
 The first request for an object name registers its world-space seed. Moving
 the object later does not change the seed; renaming it creates a new one.
 The client preserves the seed for reconnects. Design mode shows a sphere at
-the seed with the tube radius and does not integrate the streamline. Rendered
-meshes are cached by name. When the script does not reference `t`, compatible
-trajectories are extended as the step count grows; seeking backward recomputes
-them. Scripts referencing `t` are conservatively recomputed when time changes,
-so time-dependent fields and settings stay correct. Changes to the seed, step
-size, or input file also invalidate the trajectory.
+the seed with the tube radius and does not integrate the streamline. Meshes are
+cached by name. When the script does not reference `t`, compatible trajectories
+are extended as the step count grows, and only the new part of the trajectory is
+converted to a tube (`TubeContinuation`, BoonOrg.Bfcs 1.7.0). A protocol version 4
+client can then ask for just the new vertices and triangles (request type 3),
+which takes milliseconds per frame instead of seconds. Seeking backward
+recomputes the mesh. Scripts referencing `t` are conservatively recomputed when
+time changes, so time-dependent fields and settings stay correct. Changes to the
+seed, step size, or input file also invalidate the trajectory.
 
 ## Tests
 
@@ -62,5 +66,10 @@ Run the server with `tests\time-field.i` and a port, then run
 `powershell -ExecutionPolicy Bypass -File tests\protocol.ps1 -Port <port>`. The plugin's `scripts\test_streamline.py`
 exercises the same test field in Blender.
 
+Run the server with `examples\lorenz.i` and a port, then run
+`powershell -ExecutionPolicy Bypass -File tests\delta.ps1 -Port <port>` to check
+the version 4 incremental geometry on the wire.
+
 After building, run `powershell -ExecutionPolicy Bypass -File tests\cache.ps1`
-to check cache reuse and invalidation.
+to check cache reuse and invalidation, and that applying deltas gives exactly the
+mesh of a fresh integration.

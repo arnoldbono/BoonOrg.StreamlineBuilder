@@ -10,6 +10,8 @@ using BoonOrg.Registrations.Domain;
 using BoonOrg.Scripting;
 using BoonOrg.Storage;
 using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
 
 namespace BoonOrg.StreamlineBuilder;
 
@@ -22,6 +24,7 @@ internal sealed class BoonGeometrySource
     private readonly IResolver _resolver;
     private readonly object _lock = new();
     private readonly Dictionary<string, CachedMesh> _meshes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CachedTrajectory> _trajectories = new(StringComparer.Ordinal);
 
     public BoonGeometrySource(string file)
     {
@@ -102,21 +105,41 @@ internal sealed class BoonGeometrySource
     {
         lock (_lock)
         {
-            var fileHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(_file)));
+            var scaledSteps = Math.Max(1, Math.Round(steps * time / 20.0));
+            if (!double.IsFinite(scaledSteps) || scaledSteps > int.MaxValue)
+                throw new InvalidOperationException("The animated integration step count exceeds the supported range.");
+            steps = (int)scaledSteps;
+            var fileBytes = File.ReadAllBytes(_file);
+            var fileHash = Convert.ToHexString(SHA256.HashData(fileBytes));
             var parameters = new MeshParameters(time, seed[0], seed[1], seed[2], stepSize, steps, fileHash);
-            if (_meshes.TryGetValue(name, out var cached) && cached.Parameters == parameters)
+            _meshes.TryGetValue(name, out var cached);
+            if (cached != null && cached.Parameters == parameters)
                 return cached.Mesh;
 
-            var mesh = ComputeMesh(time, seed, stepSize, steps);
+            var script = Regex.Replace(Encoding.UTF8.GetString(fileBytes), @"(?m)^[ \t]*#[^\r\n]*", "");
+            var dependsOnTime = Regex.IsMatch(script, @"\bt\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            if (!dependsOnTime && cached != null && cached.Parameters == parameters with { Time = cached.Parameters.Time })
+                return cached.Mesh;
+            var trajectoryParameters = new TrajectoryParameters(
+                dependsOnTime ? time : null, seed[0], seed[1], seed[2], stepSize, fileHash);
+            _trajectories.Remove(name, out var previous);
+            if (previous != null && (previous.Parameters != trajectoryParameters || previous.Steps > steps))
+                previous = null;
+            var (mesh, trajectory) = ComputeMesh(time, seed, stepSize, steps, previous?.Trajectory, previous?.Steps ?? 0);
             if (fileHash == Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(_file))))
+            {
                 _meshes[name] = new CachedMesh(parameters, mesh);
+                if (trajectory != null)
+                    _trajectories[name] = new CachedTrajectory(trajectoryParameters, steps, trajectory);
+            }
             else
                 _meshes.Remove(name);
             return mesh;
         }
     }
 
-    private MeshData ComputeMesh(double time, double[] seed, double stepSize, int steps)
+    private (MeshData Mesh, ITrajectory3D? Trajectory) ComputeMesh(
+        double time, double[] seed, double stepSize, int steps, ITrajectory3D? trajectory, int previousSteps)
     {
         var container = Load(time);
         var field = container.FindByName<IEVector3D>("VectorField");
@@ -141,7 +164,7 @@ internal sealed class BoonGeometrySource
         // whose triangles all repeat vertices. Blender crashes on those, so return a cube instead.
         var fieldAtSeed = evaluator.Evaluate(start.Clone())?.ToPoint();
         if (fieldAtSeed != null && fieldAtSeed.Length < MinimumFieldMagnitude)
-            return CreateCube((float)(2 * radius));
+            return (CreateCube((float)(2 * radius)), null);
 
         // Stops diverging fields (e.g. Lorenz integrated backwards) from escaping to infinity.
         var box = _resolver.Resolve<IBox3D>();
@@ -152,14 +175,15 @@ internal sealed class BoonGeometrySource
         var clipTask = _resolver.Resolve<IClipIntegrationTask>();
         clipTask.Configure(clipSettings, evaluator);
 
-        var trajectory = integrator.StartIntegration(start, evaluator);
+        trajectory ??= integrator.StartIntegration(start, evaluator);
+        var wasOutside = (trajectory.Properties & ETrajectoryProperties.OutsideDomain) != 0;
         clipTask.PreIntegration(null!, new[] { trajectory });
-        for (var i = 0; i < settings.Steps; i++)
+        for (var i = previousSteps; i < settings.Steps; i++)
         {
             if (!integrator.DoOneIntegrationStep(trajectory, evaluator, settings, i)) break;
             clipTask.PostIntegrationStep(null!, trajectory);
         }
-        if ((trajectory.Properties & ETrajectoryProperties.OutsideDomain) != 0)
+        if (!wasOutside && (trajectory.Properties & ETrajectoryProperties.OutsideDomain) != 0)
         {
             if (trajectory.Count <= 1)
                 throw new InvalidOperationException(
@@ -181,7 +205,7 @@ internal sealed class BoonGeometrySource
         if (positions.Length == 0 || normals.Length != positions.Length || indices.Length % 3 != 0 ||
             positions.Any(x => !float.IsFinite(x)) || normals.Any(x => !float.IsFinite(x)) ||
             indices.Any(i => i >= positions.Length / 3))
-            return CreateCube((float)(2 * radius));
+            return (CreateCube((float)(2 * radius)), trajectory);
         // $"BoonOrg returned an invalid mesh: {positions.Length} position values, {normals.Length} normal values, {indices.Length} indices, nonfinite positions={positions.Count(x => !float.IsFinite(x))}, nonfinite normals={normals.Count(x => !float.IsFinite(x))}, invalid indices={indices.Count(i => i >= positions.Length / 3)}."
         var min = new[] { float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity };
         var max = new[] { float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity };
@@ -190,7 +214,7 @@ internal sealed class BoonGeometrySource
             min[i % 3] = Math.Min(min[i % 3], positions[i]);
             max[i % 3] = Math.Max(max[i % 3], positions[i]);
         }
-        return new MeshData(positions, normals, indices, min, max);
+        return (new MeshData(positions, normals, indices, min, max), trajectory);
     }
 
     private static double GetRadius(IIdentifiableContainer container)
@@ -249,6 +273,8 @@ internal sealed class BoonGeometrySource
 
     private sealed record MeshParameters(double Time, double X, double Y, double Z, double StepSize, int Steps, string FileHash);
     private sealed record CachedMesh(MeshParameters Parameters, MeshData Mesh);
+    private sealed record TrajectoryParameters(double? Time, double X, double Y, double Z, double StepSize, string FileHash);
+    private sealed record CachedTrajectory(TrajectoryParameters Parameters, int Steps, ITrajectory3D Trajectory);
 }
 
 internal sealed record MeshData(float[] Positions, float[] Normals, uint[] Indices, float[] Min, float[] Max);

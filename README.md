@@ -25,7 +25,9 @@ The [Lorenz example](examples/lorenz.i) demonstrates the syntax.
 Integration step size and maximum step count come from each client request
 (the Blender defaults are `0.01` and `100`). They override any `StepSize`
 and `Steps` variables in the input file. Step sizes may be negative for
-backward integration, but must be finite and nonzero.
+backward integration, but must be finite and nonzero. The requested step
+count grows with time over 20 seconds: it is rounded from `steps * t / 20`
+and has a minimum of one.
 
 These optional numeric variables configure integration and meshing:
 
@@ -48,8 +50,11 @@ The first request for an object name registers its world-space seed. Moving
 the object later does not change the seed; renaming it creates a new one.
 The client preserves the seed for reconnects. Design mode shows a sphere at
 the seed with the tube radius and does not integrate the streamline. Rendered
-meshes are cached by name and reused until time, integration parameters, or
-the input file changes.
+meshes are cached by name. When the script does not reference `t`, compatible
+trajectories are extended as the step count grows; seeking backward recomputes
+them. Scripts referencing `t` are conservatively recomputed when time changes,
+so time-dependent fields and settings stay correct. Changes to the seed, step
+size, or input file also invalidate the trajectory.
 
 ## Tests
 

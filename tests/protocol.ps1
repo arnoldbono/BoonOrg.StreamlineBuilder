@@ -50,16 +50,16 @@ try {
     if ([BitConverter]::ToUInt32($outside, 8) -ne 0) { throw 'Design mode attempted to integrate' }
     $outsideGeometry = Request $stream ($name + '-outside') 0 @(0, 0, 0) 0 0.01 100 1
     if ([BitConverter]::ToUInt32($outsideGeometry, 8) -ne 3) { throw 'Outside geometry was not rejected' }
-    $geometry = Request $stream $name 0 @(0, 0, 0) 0 0.01 100 1
-    $short = Request $stream $name 0 @(0, 0, 0) 0 0.01 40 1
-    $large = Request $stream $name 0 @(0, 0, 0) 0 0.05 40 1
+    $geometry = Request $stream $name 0 @(0, 0, 0) 20 0.01 100 1
+    $short = Request $stream $name 0 @(0, 0, 0) 20 0.01 40 1
+    $large = Request $stream $name 0 @(0, 0, 0) 20 0.05 40 1
     if ([BitConverter]::ToSingle($geometry, 44) -le [BitConverter]::ToSingle($short, 44) + 0.4) {
         throw 'Changing integration steps did not change bounds'
     }
     if ([BitConverter]::ToSingle($large, 44) -le [BitConverter]::ToSingle($short, 44) + 1.0) {
         throw 'Changing step size did not change bounds'
     }
-    $backward = Request $stream $name 0 @(0, 0, 0) 0 -0.05 40 1
+    $backward = Request $stream $name 0 @(0, 0, 0) 20 -0.05 40 1
     if ([BitConverter]::ToSingle($backward, 32) -ge -1.0) { throw 'Negative step size did not integrate backwards' }
     foreach ($bad in @(@(0.0, 100), @([double]::NaN, 100), @(0.01, 0), @(0.01, 2147483648))) {
         $invalid = Request $stream $name 0 @(0, 0, 0) 0 $bad[0] $bad[1]

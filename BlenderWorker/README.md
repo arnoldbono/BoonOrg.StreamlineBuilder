@@ -12,6 +12,10 @@ dotnet BlenderWorker\bin\Debug\net10.0\BlenderWorker.dll `
 
 The builder may instead be a published native executable. Install the Streamline Plugin in Blender;
 the worker enables it if needed. Use this unencrypted protocol only on a trusted isolated network.
+Cycles renders on all GPUs of the first supported backend found (OptiX, CUDA, HIP, oneAPI,
+then Metal); the worker reports the selected devices. If no supported GPU is available,
+the job fails rather than silently rendering on the CPU. Install the appropriate GPU
+drivers and a Blender build with support for that backend on every worker.
 The builder port defaults to 48750 and must be free. The worker starts its own builder,
 keeps it for repeated batches of the same job, and requires their `.i` files to match.
 Scene files may contain no streamline objects. Frames use Blender's supported range

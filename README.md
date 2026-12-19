@@ -43,6 +43,8 @@ new `render-<id>` subfolder, along with snapshots of the scene and script.
 
 The output is one 3840 × 2160, 16-bit OpenEXR frame per frame, rendered with
 Cycles at 24 fps starting at frame 1. The files are not assembled into a video.
+Each worker requires a Cycles-compatible GPU and drivers; it fails explicitly
+if it cannot find one rather than falling back to CPU rendering.
 All scene assets must be packed into the `.blend` file or use absolute paths
 available on every worker; only the `.blend` and `.i` files are transferred.
 Bake simulations and caches needed for independently rendered frames, and make

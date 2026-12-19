@@ -26,6 +26,28 @@ def load_plugin():
     return plugin
 
 
+def enable_gpu(scene):
+    preferences = bpy.context.preferences.addons["cycles"].preferences
+    for backend in ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL"):
+        try:
+            preferences.compute_device_type = backend
+        except TypeError:
+            continue
+        try:
+            preferences.refresh_devices()
+        except RuntimeError as error:
+            print(f"Cycles {backend} device discovery failed: {error}", file=sys.stderr, flush=True)
+            continue
+        devices = [device for device in preferences.devices if device.type == backend]
+        if devices:
+            for device in preferences.devices:
+                device.use = device.type == backend
+            scene.cycles.device = "GPU"
+            print(f"Cycles GPU rendering with {backend}: {', '.join(device.name for device in devices)}", flush=True)
+            return
+    raise RuntimeError("No supported Cycles GPU found. Check the GPU driver and Blender's GPU support.")
+
+
 def main():
     try:
         separator = sys.argv.index("--")
@@ -50,6 +72,7 @@ def main():
     scene.render.resolution_y = 2160
     scene.render.resolution_percentage = 100
     scene.render.engine = "CYCLES"
+    enable_gpu(scene)
     scene.render.image_settings.file_format = "OPEN_EXR"
     scene.render.image_settings.color_mode = "RGBA"
     scene.render.image_settings.color_depth = "16"

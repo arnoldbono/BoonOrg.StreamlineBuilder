@@ -12,15 +12,21 @@ CODE = compile(SCRIPT.read_bytes(), str(SCRIPT), "exec")
 
 
 class RenderWorkerTests(unittest.TestCase):
-    def run_script(self, enabled, results):
+    def run_script(self, enabled, results, devices=None, preferences=None):
         plugin = types.ModuleType("streamline_plugin")
         plugin.bl_info = {"name": "Streamline Plugin"}
         plugin.refresh = Mock(side_effect=results)
         obj = types.SimpleNamespace(type="MESH", streamline=types.SimpleNamespace(enabled=enabled))
         scene = types.SimpleNamespace(
             objects=[obj], streamline=types.SimpleNamespace(status="test status"),
-            render=types.SimpleNamespace(image_settings=types.SimpleNamespace()), frame_set=Mock(),
+            render=types.SimpleNamespace(image_settings=types.SimpleNamespace()),
+            cycles=types.SimpleNamespace(device="CPU"), frame_set=Mock(),
         )
+        if devices is None:
+            devices = [types.SimpleNamespace(name="GPU", type="OPTIX", use=False)]
+        if preferences is None:
+            preferences = types.SimpleNamespace(
+                compute_device_type="NONE", devices=devices, refresh_devices=Mock())
 
         def render_pre(current_scene, depsgraph=None):
             plugin.refresh(current_scene)
@@ -33,7 +39,9 @@ class RenderWorkerTests(unittest.TestCase):
             return {"FINISHED"}
 
         bpy = types.ModuleType("bpy")
-        bpy.context = types.SimpleNamespace(scene=scene)
+        bpy.context = types.SimpleNamespace(
+            scene=scene, preferences=types.SimpleNamespace(
+                addons={"cycles": types.SimpleNamespace(preferences=preferences)}))
         bpy.app = types.SimpleNamespace(handlers=types.SimpleNamespace(render_pre=handlers))
         bpy.ops = types.SimpleNamespace(
             wm=types.SimpleNamespace(open_mainfile=Mock()),
@@ -51,6 +59,46 @@ class RenderWorkerTests(unittest.TestCase):
         finally:
             self.assertEqual(handlers, [render_pre])
         return plugin, scene
+
+    def test_selects_gpu_and_disables_cpu_and_other_backends(self):
+        devices = [
+            types.SimpleNamespace(name="CPU", type="CPU", use=True),
+            types.SimpleNamespace(name="CUDA GPU", type="CUDA", use=True),
+            types.SimpleNamespace(name="OptiX GPU", type="OPTIX", use=False),
+        ]
+        _, scene = self.run_script(False, [False], devices)
+        self.assertEqual(scene.cycles.device, "GPU")
+        self.assertEqual([device.use for device in devices], [False, False, True])
+
+    def test_tries_next_backend_if_first_has_no_matching_gpu(self):
+        devices = [types.SimpleNamespace(name="CUDA GPU", type="CUDA", use=False)]
+        _, scene = self.run_script(False, [False], devices)
+        self.assertEqual(scene.cycles.device, "GPU")
+        self.assertTrue(devices[0].use)
+
+    def test_no_gpu_fails_instead_of_rendering_on_cpu(self):
+        devices = [types.SimpleNamespace(name="CPU", type="CPU", use=True)]
+        with self.assertRaisesRegex(RuntimeError, "No supported Cycles GPU"):
+            self.run_script(False, [False], devices)
+
+    def test_unsupported_backends_are_skipped(self):
+        class Preferences:
+            devices = [types.SimpleNamespace(name="Metal GPU", type="METAL", use=False)]
+            refresh_devices = Mock()
+
+            @property
+            def compute_device_type(self):
+                return "METAL"
+
+            @compute_device_type.setter
+            def compute_device_type(self, value):
+                if value != "METAL":
+                    raise TypeError("unsupported")
+
+        preferences = Preferences()
+        _, scene = self.run_script(False, [False], preferences=preferences)
+        self.assertEqual(scene.cycles.device, "GPU")
+        self.assertTrue(preferences.devices[0].use)
 
     def test_false_refresh_without_streamlines_is_not_failure(self):
         plugin, scene = self.run_script(False, [False])

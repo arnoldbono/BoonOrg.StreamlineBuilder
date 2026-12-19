@@ -1,6 +1,17 @@
 # BlenderWorker
 
-Build with `dotnet build BlenderWorker\BlenderWorker.csproj`. Example:
+## Build
+
+Requires the .NET 10 SDK or newer.
+
+Build the worker and the local StreamlineBuilder from the repository root:
+
+```bash
+dotnet build BlenderWorker/BlenderWorker.csproj
+dotnet build BoonOrg.StreamlineBuilder.csproj
+```
+
+On Windows, run the worker as follows:
 
 ```powershell
 dotnet BlenderWorker\bin\Debug\net10.0\BlenderWorker.dll `
@@ -9,6 +20,42 @@ dotnet BlenderWorker\bin\Debug\net10.0\BlenderWorker.dll `
   --builder "C:\path\to\BoonOrg.StreamlineBuilder.dll" `
   --builder-port 48750 --name worker-1
 ```
+
+## macOS
+
+If Blender was installed through the standard macOS installer, use the executable
+inside the application bundle:
+
+```text
+/Applications/Blender.app/Contents/MacOS/Blender
+```
+
+From the repository root, build and start the worker as follows:
+
+```bash
+dotnet build BlenderWorker/BlenderWorker.csproj
+dotnet build BoonOrg.StreamlineBuilder.csproj
+
+dotnet BlenderWorker/bin/Debug/net10.0/BlenderWorker.dll \
+  --server 127.0.0.1 --port 48760 \
+  --blender "/Applications/Blender.app/Contents/MacOS/Blender" \
+  --builder "$(pwd)/bin/Debug/net11.0/BoonOrg.StreamlineBuilder.dll" \
+  --builder-port 48750 --name "$(hostname -s)"
+```
+
+Replace `127.0.0.1` with the IP address of the Blender work-distribution server.
+The builder path above is the Debug build of the root project. If you built with
+`dotnet build -c Release`, use `bin/Release/net11.0/BoonOrg.StreamlineBuilder.dll`
+instead.
+
+Verify the Blender executable from Terminal:
+
+```bash
+/Applications/Blender.app/Contents/MacOS/Blender --version
+```
+
+macOS may ask for permission to allow Blender or the worker to access local
+folders; grant access for the folders used by the scenes and output.
 
 The builder may instead be a published native executable. Install the Streamline Plugin in Blender;
 the worker enables it if needed. Use this unencrypted protocol only on a trusted isolated network.
@@ -27,4 +74,10 @@ After building, run the focused tests with Python 3:
 
 ```powershell
 python -B -m unittest discover -s BlenderWorker\tests -v
+```
+
+On macOS or Linux:
+
+```bash
+python3 -B -m unittest discover -s BlenderWorker/tests -v
 ```

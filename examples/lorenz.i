@@ -3,6 +3,6 @@ var: sigma = 10;
 var: rho = 28;
 var: beta = 8 / 3;
 var: VectorField = [sigma (y - x), x (rho - z) - y, x y - beta z];
-var: TubeRadius = 0.025;
+var: TubeRadius = 0.035;
 var: Adaptive = 1;
 var: Accuracy = 0.000001;

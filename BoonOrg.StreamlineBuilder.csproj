@@ -8,7 +8,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Remove="tests\cache-test.cs" />
+    <Compile Remove="tests\**\*.cs" />
+    <Compile Remove="BlenderWorkDistribution\**\*.cs;BlenderWorker\**\*.cs" />
     <PackageReference Include="BoonOrg.Core" Version="1.7.0" />
     <PackageReference Include="BoonOrg.Bfcs" Version="1.7.0" />
     <PackageReference Include="SixLabors.ImageSharp" Version="4.1.4" />

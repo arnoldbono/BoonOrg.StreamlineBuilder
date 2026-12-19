@@ -5,6 +5,12 @@
     "version": "0.2.0",
     "configurations": [
         {
+            "name": "C#: BlenderWorkDistribution",
+            "type": "dotnet",
+            "request": "launch",
+            "projectPath": "${workspaceFolder}\\BlenderWorkDistribution\\BlenderWorkDistribution.csproj"
+        },
+        {
             "name": "C#: BoonOrg.StreamlineBuilder [BoonOrg.StreamlineBuilder]",
             "type": "dotnet",
             "request": "launch",

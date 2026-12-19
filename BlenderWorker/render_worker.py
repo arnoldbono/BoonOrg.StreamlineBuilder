@@ -1,0 +1,117 @@
+"""Worker-owned Blender entry point; all inputs are passed as data after --."""
+
+import os
+import sys
+import traceback
+
+import addon_utils
+import bpy
+
+
+def load_plugin():
+    candidates = [
+        module for module in addon_utils.modules(refresh=True)
+        if module.__name__.split(".")[-1] == "streamline_plugin"
+        or module.bl_info.get("name") == "Streamline Plugin"
+    ]
+    if not candidates:
+        raise RuntimeError("The installed Streamline Plugin add-on was not found")
+    enabled = [module for module in candidates if addon_utils.check(module.__name__)[1]]
+    if len(enabled) > 1 or (not enabled and len(candidates) != 1):
+        raise RuntimeError("Multiple Streamline Plugin add-ons found; enable only the intended one")
+    name = (enabled or candidates)[0].__name__
+    plugin = sys.modules.get(name) if enabled else addon_utils.enable(name, default_set=False)
+    if plugin is None or not hasattr(plugin, "refresh"):
+        raise RuntimeError(f"Could not enable Streamline Plugin {name}")
+    return plugin
+
+
+def main():
+    try:
+        separator = sys.argv.index("--")
+        scene_path, output, port, first, last = sys.argv[separator + 1:]
+        port, first, last = int(port), int(first), int(last)
+    except (ValueError, IndexError) as error:
+        raise RuntimeError("Expected scene, output directory, builder port, first frame and last frame") from error
+
+    plugin = load_plugin()
+    bpy.ops.wm.open_mainfile(filepath=scene_path)
+    scene = bpy.context.scene
+    settings = scene.streamline
+    settings.port = port
+    settings.mode = "GEOMETRY"
+    settings.final_on_render = False
+    settings.auto_update = False
+    settings.time_offset = 0.0
+    scene.frame_start = 1
+    scene.render.fps = 24
+    scene.render.fps_base = 1.0
+    scene.render.resolution_x = 3840
+    scene.render.resolution_y = 2160
+    scene.render.resolution_percentage = 100
+    scene.render.engine = "CYCLES"
+    scene.render.image_settings.file_format = "OPEN_EXR"
+    scene.render.image_settings.color_mode = "RGBA"
+    scene.render.image_settings.color_depth = "16"
+    scene.render.use_file_extension = True
+
+    handler = plugin._on_render_pre
+    handlers = bpy.app.handlers.render_pre
+    if handler not in handlers:
+        raise RuntimeError("Streamline Plugin render_pre handler is not installed")
+    calls = []
+
+    def has_streamlines(current_scene):
+        return any(obj.type == "MESH" and obj.streamline.enabled for obj in current_scene.objects)
+
+    def checked_render_pre(*args):
+        original_refresh = plugin.refresh
+        refresh_calls = []
+
+        def checked_refresh(*refresh_args, **refresh_kwargs):
+            try:
+                result = original_refresh(*refresh_args, **refresh_kwargs)
+                refresh_calls.append(bool(result) or not has_streamlines(refresh_args[0]))
+                return result
+            except BaseException:
+                refresh_calls.append(False)
+                raise
+
+        try:
+            plugin.refresh = checked_refresh
+            handler(*args)
+            calls.append(bool(refresh_calls) and all(refresh_calls))
+        except BaseException:
+            calls.append(False)
+            traceback.print_exc()
+        finally:
+            plugin.refresh = original_refresh
+
+    handlers[handlers.index(handler)] = checked_render_pre
+    try:
+        for frame in range(first, last + 1):
+            scene.frame_set(frame)
+            if has_streamlines(scene) and not plugin.refresh(scene):
+                raise RuntimeError(f"Streamline refresh failed for frame {frame}: {settings.status}")
+            calls.clear()
+            path = os.path.join(output, f"frame-{frame:08d}.exr")
+            scene.render.filepath = path
+            result = bpy.ops.render.render(write_still=True)
+            if result != {"FINISHED"}:
+                raise RuntimeError(f"Render failed for frame {frame}: {result}")
+            if not calls or not all(calls):
+                raise RuntimeError(f"Streamline render_pre refresh failed for frame {frame}: {settings.status}")
+            with open(path, "rb") as rendered:
+                if rendered.read(4) != b"\x76\x2f\x31\x01":
+                    raise RuntimeError(f"Frame {frame} is not an OpenEXR file")
+            print(f"Worker completed frame {frame}", flush=True)
+    finally:
+        if checked_render_pre in handlers:
+            handlers[handlers.index(checked_render_pre)] = handler
+
+
+try:
+    main()
+except Exception as error:
+    print(f"WORKER_RENDER_ERROR: {error}", file=sys.stderr, flush=True)
+    raise

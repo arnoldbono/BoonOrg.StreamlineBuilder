@@ -16,6 +16,57 @@ dotnet run --project .\BoonOrg.StreamlineBuilder.csproj -- --file .\examples\lor
 Stop with Ctrl+C. ImageSharp 4 is required by the BoonOrg add-ins; Release
 builds require a valid Six Labors license. See the package's licensing terms.
 
+## Distributed Blender rendering
+
+`BlenderDistribution.sln` includes the cross-platform BlenderWorkDistribution
+desktop server and the BlenderWorker console application. Use them **only on a
+trusted, isolated network**: the TCP connection on port 48760 has no
+authentication or encryption, and scene files and scripts must be trusted.
+
+Build the solution with `dotnet build .\BlenderDistribution.sln`, then start the
+desktop server:
+
+```powershell
+dotnet run --project .\BlenderWorkDistribution\BlenderWorkDistribution.csproj
+```
+
+No `--file` argument is needed for BlenderWorkDistribution. In VS Code, choose
+the **C#: BlenderWorkDistribution** launch configuration to start the GUI.
+The separate standalone StreamlineBuilder still requires `--file`.
+
+Select a `.blend` scene, the corresponding StreamlineBuilder `.i` script, an
+output folder, and a whole-number duration in seconds. Start the render; the
+window displays connected workers and their current frame ranges. Each worker
+receives the scene and script and renders batches of at most 10 frames. A
+disconnected worker's batch is returned to the queue. Results are saved in a
+new `render-<id>` subfolder, along with snapshots of the scene and script.
+
+The output is one 3840 × 2160, 16-bit OpenEXR frame per frame, rendered with
+Cycles at 24 fps starting at frame 1. The files are not assembled into a video.
+All scene assets must be packed into the `.blend` file or use absolute paths
+available on every worker; only the `.blend` and `.i` files are transferred.
+Bake simulations and caches needed for independently rendered frames, and make
+sure any additional resources used by the script are available on every worker. Render
+settings described here override those in the scene. The queue is in memory and
+does not survive a server restart.
+
+Every worker needs Blender with the StreamlinePlugin installed and enabled, and
+a local build or published copy of StreamlineBuilder. The worker starts the
+builder with the transferred `.i` script. Open TCP port 48760 on the server
+for workers; each worker also needs its local builder port available.
+
+For example, on a Windows worker:
+
+```powershell
+dotnet .\BlenderWorker\bin\Debug\net10.0\BlenderWorker.dll `
+  --server 192.168.1.10 --port 48760 `
+  --blender "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" `
+  --builder "C:\path\to\BoonOrg.StreamlineBuilder.dll"
+```
+
+Replace the example address and paths with those for your installation.
+See [BlenderWorker/README.md](BlenderWorker/README.md) for additional options.
+
 ## Input
 
 The file is a BoonOrg script. Define a vector expression named `VectorField`
@@ -73,3 +124,9 @@ the version 4 incremental geometry on the wire.
 After building, run `powershell -ExecutionPolicy Bypass -File tests\cache.ps1`
 to check cache reuse and invalidation, and that applying deltas gives exactly the
 mesh of a fresh integration.
+
+Run `dotnet run --project .\tests\distribution\distribution.csproj` to exercise
+batch assignment, input transfer, frame collection and retry after disconnection.
+For a real Blender integration check, pass the worker DLL, builder DLL, Blender
+executable, a test `.blend` scene, and its `.i` script as five arguments after
+`--`. This renders and verifies 24 4K OpenEXR frames in a temporary directory.

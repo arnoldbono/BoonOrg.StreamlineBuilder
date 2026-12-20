@@ -14,7 +14,7 @@ dotnet build BoonOrg.StreamlineBuilder.csproj
 On Windows, run the worker as follows:
 
 ```powershell
-dotnet BlenderWorker\bin\Debug\net10.0\BlenderWorker.dll `
+dotnet BlenderWorker\bin\Debug\net11.0\BlenderWorker.dll `
   --server 127.0.0.1 --port 48760 `
   --blender "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" `
   --builder "C:\path\to\BoonOrg.StreamlineBuilder.dll" `
@@ -36,7 +36,7 @@ From the repository root, build and start the worker as follows:
 dotnet build BlenderWorker/BlenderWorker.csproj
 dotnet build BoonOrg.StreamlineBuilder.csproj
 
-dotnet BlenderWorker/bin/Debug/net10.0/BlenderWorker.dll \
+dotnet BlenderWorker/bin/Debug/net11.0/BlenderWorker.dll \
   --server 127.0.0.1 --port 48760 \
   --blender "/Applications/Blender.app/Contents/MacOS/Blender" \
   --builder "$(pwd)/bin/Debug/net11.0/BoonOrg.StreamlineBuilder.dll" \

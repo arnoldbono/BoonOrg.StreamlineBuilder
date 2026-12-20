@@ -13,6 +13,13 @@ Requires the .NET 10 SDK or newer.
 dotnet run --project .\BoonOrg.StreamlineBuilder.csproj -- --file .\examples\lorenz.i --port 48750
 ```
 
+On macOS, use the same project with Unix paths:
+
+```bash
+dotnet run --project ./BoonOrg.StreamlineBuilder.csproj -- \
+  --file ./examples/lorenz.i --port 48750
+```
+
 Stop with Ctrl+C. ImageSharp 4 is required by the BoonOrg add-ins; Release
 builds require a valid Six Labors license. See the package's licensing terms.
 
@@ -32,6 +39,13 @@ desktop server:
 
 ```powershell
 dotnet run --project .\BlenderWorkDistribution\BlenderWorkDistribution.csproj
+```
+
+On macOS, build the solution and start the desktop server with:
+
+```bash
+dotnet build ./BlenderDistribution.sln
+dotnet run --project ./BlenderWorkDistribution/BlenderWorkDistribution.csproj
 ```
 
 No `--file` argument is needed for BlenderWorkDistribution. In VS Code, choose
@@ -64,7 +78,7 @@ for workers; each worker also needs its local builder port available.
 For example, on a Windows worker:
 
 ```powershell
-dotnet .\BlenderWorker\bin\Debug\net10.0\BlenderWorker.dll `
+dotnet .\BlenderWorker\bin\Debug\net11.0\BlenderWorker.dll `
   --server 192.168.1.10 --port 48760 `
   --blender "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" `
   --builder "C:\path\to\BoonOrg.StreamlineBuilder.dll"
@@ -72,6 +86,23 @@ dotnet .\BlenderWorker\bin\Debug\net10.0\BlenderWorker.dll `
 
 Replace the example address and paths with those for your installation.
 See [BlenderWorker/README.md](BlenderWorker/README.md) for additional options.
+
+On macOS, build both packages and start a worker with Blender from the standard
+application bundle:
+
+```bash
+dotnet build ./BlenderDistribution.sln
+
+dotnet ./BlenderWorker/bin/Debug/net11.0/BlenderWorker.dll \
+  --server 127.0.0.1 --port 48760 \
+  --blender "/Applications/Blender.app/Contents/MacOS/Blender" \
+  --builder "$(pwd)/bin/Debug/net11.0/BoonOrg.StreamlineBuilder.dll" \
+  --builder-port 48750 --name "$(hostname -s)"
+```
+
+Replace `127.0.0.1` with the IP address of the Blender work-distribution server.
+If the packages are built in Release configuration, use the matching
+`bin/Release/net11.0` output path instead.
 
 ## Input
 
@@ -136,3 +167,27 @@ batch assignment, input transfer, frame collection and retry after disconnection
 For a real Blender integration check, pass the worker DLL, builder DLL, Blender
 executable, a test `.blend` scene, and its `.i` script as five arguments after
 `--`. This renders and verifies 24 4K OpenEXR frames in a temporary directory.
+
+On macOS, run the PowerShell test scripts with `pwsh` after starting the
+applicable server in another Terminal window:
+
+```bash
+dotnet run --project ./BoonOrg.StreamlineBuilder.csproj -- \
+  --file ./tests/time-field.i --port 48750
+
+pwsh -File ./tests/protocol.ps1 -Port 48750
+
+dotnet run --project ./tests/distribution/distribution.csproj
+python3 -B -m unittest discover -s ./BlenderWorker/tests -v
+```
+
+For the incremental geometry and cache tests, start the server with the Lorenz
+example, then run:
+
+```bash
+dotnet run --project ./BoonOrg.StreamlineBuilder.csproj -- \
+  --file ./examples/lorenz.i --port 48750
+
+pwsh -File ./tests/delta.ps1 -Port 48750
+pwsh -File ./tests/cache.ps1
+```

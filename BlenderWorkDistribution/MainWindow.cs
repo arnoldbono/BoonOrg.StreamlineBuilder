@@ -3,6 +3,8 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using BlenderWorker;
+using System.Globalization;
 
 namespace BlenderWorkDistribution;
 
@@ -12,6 +14,13 @@ public sealed class MainWindow : Window
     private readonly TextBox script = new() { IsReadOnly = true, Watermark = "Select a .i builder script" };
     private readonly TextBox output = new() { IsReadOnly = true, Watermark = "Select an output folder" };
     private readonly TextBox duration = new() { Text = "60", Width = 100, HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly TextBox startTime = new() { Text = "0", Width = 100, HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly ComboBox resolution = new()
+    {
+        ItemsSource = new[] { "Full HD (1920 × 1080)", "4K (3840 × 2160)" },
+        SelectedIndex = 1, HorizontalAlignment = HorizontalAlignment.Left
+    };
+    private readonly CheckBox hdr = new() { Content = "HDR (16-bit OpenEXR; otherwise PNG)", IsChecked = true };
     private readonly Button start = new() { Content = "Start render" };
     private readonly TextBlock status = new() { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
     private readonly ListBox workerList = new() { MinHeight = 120 };
@@ -47,8 +56,13 @@ public sealed class MainWindow : Window
                 Row(script, chooseScript),
                 new TextBlock { Text = "Output folder" },
                 Row(output, chooseOutput),
+                new TextBlock { Text = "Streamline start time in seconds" },
+                startTime,
                 new TextBlock { Text = "Duration in seconds (24 frames per second)" },
                 duration,
+                new TextBlock { Text = "Resolution" },
+                resolution,
+                hdr,
                 start,
                 status,
                 new TextBlock { Text = "Connected workers" },
@@ -123,11 +137,27 @@ public sealed class MainWindow : Window
             AddLog("Enter a duration between 1 and 43690 whole seconds (Blender's frame limit).");
             return;
         }
+        if (!double.TryParse(startTime.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out var startSeconds) ||
+            !double.IsFinite(startSeconds) || startSeconds < 0 || startSeconds > float.MaxValue)
+        {
+            AddLog("Enter a non-negative finite start time within Blender's float range.");
+            return;
+        }
         var scenePath = scene.Text ?? "";
         var scriptPath = script.Text ?? "";
         var outputPath = output.Text ?? "";
+        if (resolution.SelectedIndex is not (0 or 1))
+        {
+            AddLog("Select a render resolution.");
+            return;
+        }
+        var settings = resolution.SelectedIndex switch
+        {
+            0 => new RenderSettings(1920, 1080, hdr.IsChecked == true),
+            _ => new RenderSettings(3840, 2160, hdr.IsChecked == true)
+        };
         start.IsEnabled = false;
-        try { await Task.Run(() => server.StartJob(scenePath, scriptPath, outputPath, seconds)); }
+        try { await Task.Run(() => server.StartJob(scenePath, scriptPath, outputPath, seconds, settings, startSeconds)); }
         catch (Exception e) { AddLog($"Cannot start render: {e.Message}"); }
         finally { start.IsEnabled = true; }
     }

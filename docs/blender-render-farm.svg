@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1500" height="960" viewBox="0 0 1500 960" role="img" aria-labelledby="title description">
   <title id="title">Blender render farm architecture</title>
-  <desc id="description">A desktop coordinator sends a Blender scene, field script, and frame batches to multiple workers. Each worker runs Blender with the Streamline plugin and a local StreamlineBuilder. Rendered OpenEXR frames return to the coordinator.</desc>
+  <desc id="description">A desktop coordinator sends a Blender scene, field script, render settings, and frame batches to multiple workers. Each worker runs Blender with the Streamline plugin and a local StreamlineBuilder. Rendered OpenEXR or PNG frames return to the coordinator.</desc>
   <defs>
     <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
       <stop stop-color="#0b1220"/>
@@ -52,8 +52,8 @@
   <text x="86" y="393" class="small-title">Vector field</text>
   <text x="86" y="416" class="body">StreamlineBuilder .i script</text>
   <text x="86" y="453" class="small-title">Render settings</text>
-  <text x="86" y="476" class="body">Duration + output folder</text>
-  <text x="86" y="504" class="muted">24 fps · frame 1 at time zero</text>
+  <text x="86" y="476" class="body">Start time, duration + format</text>
+  <text x="86" y="504" class="muted">24 fps · Full HD or 4K</text>
 
   <!-- Coordinator -->
   <rect x="410" y="205" width="400" height="350" rx="18" class="card"/>
@@ -90,7 +90,7 @@
   <text x="934" y="424" class="small-title">Blender</text>
   <text x="934" y="449" class="body">Streamline plugin</text>
   <text x="934" y="474" class="body">Cycles GPU rendering</text>
-  <text x="934" y="500" class="muted">One EXR per frame</text>
+  <text x="934" y="500" class="muted">One EXR or PNG per frame</text>
   <rect x="1190" y="392" width="225" height="138" rx="12" class="inner"/>
   <text x="1209" y="424" class="small-title">StreamlineBuilder</text>
   <text x="1209" y="449" class="body">Reads the .i script</text>
@@ -105,19 +105,19 @@
   <!-- Connections -->
   <path d="M340 376H407" fill="none" stroke="#67c5f5" stroke-width="2.5" marker-end="url(#arrow-blue)"/>
   <path d="M810 332H887" fill="none" stroke="#67c5f5" stroke-width="2.5" marker-end="url(#arrow-blue)"/>
-  <text x="850" y="301" text-anchor="middle" class="label">batch +</text>
-  <text x="850" y="320" text-anchor="middle" class="label">.blend + .i</text>
+  <text x="850" y="301" text-anchor="middle" class="label">batch + files</text>
+  <text x="850" y="320" text-anchor="middle" class="label">+ settings</text>
   <text x="850" y="360" text-anchor="middle" class="muted">TCP 48760</text>
   <path d="M890 590H860V696H813" fill="none" stroke="#6ee7b7" stroke-width="2.5" marker-end="url(#arrow-green)"/>
-  <text x="847" y="621" text-anchor="end" class="green-label">EXR frames</text>
+  <text x="847" y="621" text-anchor="end" class="green-label">EXR / PNG</text>
 
   <!-- Output -->
   <rect x="410" y="625" width="400" height="160" rx="18" class="card"/>
   <circle cx="443" cy="660" r="14" fill="#6ee7b7"/>
   <text x="443" y="665" class="number">4</text>
   <text x="470" y="667" class="section">Collected output</text>
-  <text x="435" y="701" class="body">render-&lt;id&gt; / frame-########.exr</text>
-  <text x="435" y="729" class="body">3840 × 2160 · 16-bit OpenEXR</text>
+  <text x="435" y="701" class="body">render-&lt;id&gt; / frame-########.exr or .png</text>
+  <text x="435" y="729" class="body">Full HD or 4K · HDR EXR or PNG</text>
   <text x="435" y="757" class="muted">Scene and script snapshots · no video assembly</text>
   <path d="M610 555V622" fill="none" stroke="#6ee7b7" stroke-width="2" stroke-dasharray="5 6" marker-end="url(#arrow-green)"/>
 

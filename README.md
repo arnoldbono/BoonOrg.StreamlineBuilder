@@ -53,14 +53,23 @@ the **C#: BlenderWorkDistribution** launch configuration to start the GUI.
 The separate standalone StreamlineBuilder still requires `--file`.
 
 Select a `.blend` scene, the corresponding StreamlineBuilder `.i` script, an
-output folder, and a whole-number duration in seconds. Start the render; the
+output folder, a streamline start time, a whole-number duration in seconds, a
+resolution, and whether to use HDR. Start the render; the
 window displays connected workers and their current frame ranges. Each worker
 receives the scene and script and renders batches of at most 10 frames. A
 disconnected worker's batch is returned to the queue. Results are saved in a
 new `render-<id>` subfolder, along with snapshots of the scene and script.
 
-The output is one 3840 × 2160, 16-bit OpenEXR frame per frame, rendered with
-Cycles at 24 fps starting at frame 1. The files are not assembled into a video.
+Choose Full HD (1920 × 1080) or 4K (3840 × 2160). HDR saves 16-bit OpenEXR
+frames; disabling HDR saves 8-bit PNG frames. The default is 4K HDR. Frames are
+rendered with Cycles at 24 fps starting at frame 1 and are not assembled into a video.
+Update the workers to use Full HD or PNG; older workers can only render 4K HDR.
+The start time defaults to zero and must be a non-negative number of seconds.
+It offsets the time sent to StreamlineBuilder: frame 1 uses the chosen time and
+each following frame adds 1/24 second. For example, 55 starts with the
+streamline at 55 seconds. Blender scene animation and output filenames still
+start at frame 1. Update every worker to use a nonzero start time; older
+workers are disconnected and their batches requeued.
 Each worker requires a Cycles-compatible GPU and drivers; it fails explicitly
 if it cannot find one rather than falling back to CPU rendering.
 All scene assets must be packed into the `.blend` file or use absolute paths

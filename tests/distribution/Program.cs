@@ -35,6 +35,15 @@ try
         throw new Exception("FAIL: zero duration was accepted");
     }
     catch (ArgumentOutOfRangeException) { }
+    foreach (var invalid in new[] { -1d, double.NaN, double.PositiveInfinity, (double)float.MaxValue * 2 })
+    {
+        try
+        {
+            server.StartJob(scene, script, root, 1, startTimeSeconds: invalid);
+            throw new Exception("FAIL: invalid start time was accepted");
+        }
+        catch (InvalidDataException) { }
+    }
 
     using var first = new TcpClient();
     using var second = new TcpClient();
@@ -47,6 +56,9 @@ try
 
     var batch1 = await ReadJobAsync(first.GetStream(), token);
     var batch2 = await ReadJobAsync(second.GetStream(), token);
+    Check(batch1.GetRenderSettings() == RenderSettings.Default && batch2.GetRenderSettings() == RenderSettings.Default,
+        "default job sends 4K HDR settings");
+    Check(batch1.StartTimeSeconds == 0 && batch2.StartTimeSeconds == 0, "default start time is zero");
     var starts = new[] { batch1.StartFrame, batch2.StartFrame }.Order().ToArray();
     Check(starts.SequenceEqual([1, 11]), "first two workers receive distinct consecutive 10-frame batches");
     Check(batch1.EndFrame - batch1.StartFrame == 9 && batch2.EndFrame - batch2.StartFrame == 9, "first batches contain 10 frames");
@@ -68,6 +80,46 @@ try
     {
         var contents = await File.ReadAllTextAsync(Path.Combine(directory, $"frame-{frame:D8}.exr"), token);
         Check(contents == $"frame {frame}", $"frame {frame} saved correctly");
+    }
+
+    var settingsToTest = new[]
+    {
+        new RenderSettings(1920, 1080, false),
+        new RenderSettings(1920, 1080, true),
+        new RenderSettings(3840, 2160, false)
+    };
+    server.StartJob(scene, script, root, 1, settingsToTest[0], 55.25);
+    await WaitUntilAsync(() => server.Workers.Length == 0, token);
+    using var settingsOnly = new TcpClient();
+    await settingsOnly.ConnectAsync(IPAddress.Loopback, port, token);
+    await WireProtocol.WriteMessageAsync(settingsOnly.GetStream(),
+        new WireMessage { Type = "hello", Name = "settings-only", SupportsRenderSettings = true }, token);
+    Check(await settingsOnly.GetStream().ReadAsync(new byte[1], token) == 0,
+        "worker without start-time support is disconnected");
+    await WaitUntilAsync(() => server.Workers.Length == 0, token);
+    using var updated = new TcpClient();
+    await updated.ConnectAsync(IPAddress.Loopback, port, token);
+    await WireProtocol.WriteMessageAsync(updated.GetStream(),
+        new WireMessage { Type = "hello", Name = "updated", SupportsRenderSettings = true, SupportsStartTime = true }, token);
+    await WaitUntilAsync(() => server.Workers.Length == 1, token);
+    for (var i = 0; i < settingsToTest.Length; i++)
+    {
+        var settings = settingsToTest[i];
+        if (i > 0) server.StartJob(scene, script, root, 1, settings);
+        for (var batchNumber = 0; batchNumber < 3; batchNumber++)
+        {
+            var batch = await ReadJobAsync(updated.GetStream(), token);
+            Check(batch.GetRenderSettings() == settings, "selected settings transferred with every batch");
+            Check(batch.StartTimeSeconds == (i == 0 ? 55.25 : 0), "start time transferred with every batch");
+            await FinishAsync(updated.GetStream(), batch, token);
+        }
+        await WaitUntilAsync(() => server.JobStatus.StartsWith("24 / 24 "), token);
+        var currentDirectory = server.JobStatus["24 / 24 frames saved to ".Length..];
+        for (var frame = 1; frame <= 24; frame++)
+        {
+            var contents = await File.ReadAllTextAsync(Path.Combine(currentDirectory, $"frame-{frame:D8}.{settings.Extension}"), token);
+            Check(contents == $"frame {frame}", "selected output extension and frame contents");
+        }
     }
     Console.WriteLine("Distribution tests passed.");
 }

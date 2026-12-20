@@ -9,14 +9,42 @@ public sealed record WireMessage
 {
     public string Type { get; init; } = "";
     public string? Name { get; init; }
+    public bool SupportsRenderSettings { get; init; }
+    public bool SupportsStartTime { get; init; }
     public string? JobId { get; init; }
     public int StartFrame { get; init; }
     public int EndFrame { get; init; }
+    public double StartTimeSeconds { get; init; }
+    public int? Width { get; init; }
+    public int? Height { get; init; }
+    public bool? Hdr { get; init; }
     public long SceneBytes { get; init; }
     public long ScriptBytes { get; init; }
     public int Frame { get; init; }
     public long Size { get; init; }
     public string? Message { get; init; }
+
+    public RenderSettings GetRenderSettings()
+    {
+        if (Width is null && Height is null && Hdr is null) return RenderSettings.Default;
+        if (Width is null || Height is null || Hdr is null)
+            throw new InvalidDataException("Render settings must include width, height and HDR.");
+        var settings = new RenderSettings(Width.Value, Height.Value, Hdr.Value);
+        settings.Validate();
+        return settings;
+    }
+}
+
+public sealed record RenderSettings(int Width, int Height, bool Hdr)
+{
+    public static RenderSettings Default { get; } = new(3840, 2160, true);
+    public string Extension => Hdr ? "exr" : "png";
+
+    public void Validate()
+    {
+        if ((Width, Height) is not ((1920, 1080) or (3840, 2160)))
+            throw new InvalidDataException("Resolution must be 1920x1080 or 3840x2160.");
+    }
 }
 
 public static class WireProtocol
@@ -27,6 +55,12 @@ public static class WireProtocol
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault
     };
+
+    public static void ValidateStartTime(double seconds)
+    {
+        if (!double.IsFinite(seconds) || seconds < 0 || seconds > float.MaxValue)
+            throw new InvalidDataException("Start time must be a non-negative finite number within Blender's float range.");
+    }
 
     public static async Task<T> ReadMessageAsync<T>(Stream stream, CancellationToken cancellationToken)
     {

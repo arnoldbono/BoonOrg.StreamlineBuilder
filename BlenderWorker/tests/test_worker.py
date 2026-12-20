@@ -72,7 +72,9 @@ class WorkerTests(unittest.TestCase):
         )
         self.connection, _ = self.server.accept()
         self.connection.settimeout(20)
-        self.assertEqual(read_message(self.connection), {"type": "hello", "name": "test"})
+        self.assertEqual(read_message(self.connection),
+                         {"type": "hello", "name": "test", "supportsRenderSettings": True,
+                          "supportsStartTime": True})
 
     def stop_worker(self):
         if self.connection is not None:
@@ -109,6 +111,30 @@ class WorkerTests(unittest.TestCase):
         self.start_worker()
         self.job(startFrame=2, endFrame=1)
         self.assertEqual(read_message(self.connection)["type"], "error")
+
+    def test_incomplete_or_invalid_render_settings_are_rejected(self):
+        for settings in ({"width": 1920}, {"width": 1920, "height": 2160, "hdr": False}):
+            with self.subTest(settings=settings):
+                self.start_worker()
+                self.job(**settings)
+                error = read_message(self.connection)
+                self.assertEqual(error["type"], "error")
+                self.assertIn("Render settings" if "height" not in settings else "Resolution", error["message"])
+                self.stop_worker()
+                self.process = None
+                self.connection = None
+
+    def test_invalid_start_time_is_rejected(self):
+        for start_time in (-1, 1e100):
+            with self.subTest(start_time=start_time):
+                self.start_worker()
+                self.job(startTimeSeconds=start_time)
+                error = read_message(self.connection)
+                self.assertEqual(error["type"], "error")
+                self.assertIn("Start time must be", error["message"])
+                self.stop_worker()
+                self.process = None
+                self.connection = None
 
     def test_extensionless_builder_is_accepted(self):
         builder = Path(self.tempdir.name) / "builder"

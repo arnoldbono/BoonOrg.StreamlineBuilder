@@ -1,5 +1,6 @@
 """Worker-owned Blender entry point; all inputs are passed as data after --."""
 
+import math
 import os
 import sys
 import traceback
@@ -51,10 +52,16 @@ def enable_gpu(scene):
 def main():
     try:
         separator = sys.argv.index("--")
-        scene_path, output, port, first, last = sys.argv[separator + 1:]
+        scene_path, output, port, first, last, width, height, image_format, start_time = sys.argv[separator + 1:]
         port, first, last = int(port), int(first), int(last)
+        width, height = int(width), int(height)
+        start_time = float(start_time)
     except (ValueError, IndexError) as error:
-        raise RuntimeError("Expected scene, output directory, builder port, first frame and last frame") from error
+        raise RuntimeError("Expected scene, output, builder port, frame range, resolution, image format and start time") from error
+    if (width, height) not in ((1920, 1080), (3840, 2160)) or image_format not in ("exr", "png"):
+        raise RuntimeError("Unsupported resolution or image format")
+    if not math.isfinite(start_time) or not 0 <= start_time <= float.fromhex("0x1.fffffep+127"):
+        raise RuntimeError("Start time must be a non-negative finite number within Blender's float range")
 
     plugin = load_plugin()
     bpy.ops.wm.open_mainfile(filepath=scene_path)
@@ -64,18 +71,18 @@ def main():
     settings.mode = "GEOMETRY"
     settings.final_on_render = False
     settings.auto_update = False
-    settings.time_offset = 0.0
+    settings.time_offset = start_time
     scene.frame_start = 1
     scene.render.fps = 24
     scene.render.fps_base = 1.0
-    scene.render.resolution_x = 3840
-    scene.render.resolution_y = 2160
+    scene.render.resolution_x = width
+    scene.render.resolution_y = height
     scene.render.resolution_percentage = 100
     scene.render.engine = "CYCLES"
     enable_gpu(scene)
-    scene.render.image_settings.file_format = "OPEN_EXR"
+    scene.render.image_settings.file_format = "OPEN_EXR" if image_format == "exr" else "PNG"
     scene.render.image_settings.color_mode = "RGBA"
-    scene.render.image_settings.color_depth = "16"
+    scene.render.image_settings.color_depth = "16" if image_format == "exr" else "8"
     scene.render.use_file_extension = True
 
     handler = plugin._on_render_pre
@@ -117,7 +124,7 @@ def main():
             if has_streamlines(scene) and not plugin.refresh(scene):
                 raise RuntimeError(f"Streamline refresh failed for frame {frame}: {settings.status}")
             calls.clear()
-            path = os.path.join(output, f"frame-{frame:08d}.exr")
+            path = os.path.join(output, f"frame-{frame:08d}.{image_format}")
             scene.render.filepath = path
             result = bpy.ops.render.render(write_still=True)
             if result != {"FINISHED"}:
@@ -125,8 +132,9 @@ def main():
             if not calls or not all(calls):
                 raise RuntimeError(f"Streamline render_pre refresh failed for frame {frame}: {settings.status}")
             with open(path, "rb") as rendered:
-                if rendered.read(4) != b"\x76\x2f\x31\x01":
-                    raise RuntimeError(f"Frame {frame} is not an OpenEXR file")
+                signature = b"\x76\x2f\x31\x01" if image_format == "exr" else b"\x89PNG\r\n\x1a\n"
+                if rendered.read(len(signature)) != signature:
+                    raise RuntimeError(f"Frame {frame} is not a valid {image_format.upper()} file")
             print(f"Worker completed frame {frame}", flush=True)
     finally:
         if checked_render_pre in handlers:

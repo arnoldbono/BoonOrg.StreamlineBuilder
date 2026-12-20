@@ -43,8 +43,12 @@ internal sealed class RenderServer : IDisposable
         }
     }
 
-    public void StartJob(string scenePath, string scriptPath, string outputRoot, int seconds)
+    public void StartJob(string scenePath, string scriptPath, string outputRoot, int seconds, RenderSettings? settings = null,
+        double startTimeSeconds = 0)
     {
+        settings ??= RenderSettings.Default;
+        settings.Validate();
+        WireProtocol.ValidateStartTime(startTimeSeconds);
         if (seconds <= 0 || seconds > 43690)
             throw new ArgumentOutOfRangeException(nameof(seconds), "Duration must be between 1 and 43690 seconds (Blender's frame limit).");
         if (string.IsNullOrWhiteSpace(outputRoot) || !Directory.Exists(outputRoot))
@@ -63,7 +67,7 @@ internal sealed class RenderServer : IDisposable
             var script = Path.Combine(directory, "field.i");
             File.Copy(scenePath, scene);
             File.Copy(scriptPath, script);
-            job = new RenderJob(id, directory, scene, script, checked(seconds * 24));
+            job = new RenderJob(id, directory, scene, script, checked(seconds * 24), settings, startTimeSeconds);
         }
         Notify();
         Log?.Invoke("Render queued. Workers will receive batches of up to 10 frames.");
@@ -136,6 +140,10 @@ internal sealed class RenderServer : IDisposable
                         continue;
                     }
 
+                    if (!hello.SupportsRenderSettings && assignedJob.Settings != RenderSettings.Default)
+                        throw new InvalidOperationException("Worker does not support the selected render settings; update the worker.");
+                    if (!hello.SupportsStartTime && assignedJob.StartTimeSeconds != 0)
+                        throw new InvalidOperationException("Worker does not support a nonzero start time; update the worker.");
                     await SendBatchAsync(stream, assignedJob, batch, token);
                     await ReceiveBatchAsync(stream, assignedJob, batch, token);
                     lock (gate)
@@ -170,7 +178,9 @@ internal sealed class RenderServer : IDisposable
         await WireProtocol.WriteMessageAsync(stream, new WireMessage
         {
             Type = "job", JobId = job.Id, StartFrame = batch.Start, EndFrame = batch.End,
-            SceneBytes = scene.Length, ScriptBytes = script.Length
+            SceneBytes = scene.Length, ScriptBytes = script.Length,
+            Width = job.Settings.Width, Height = job.Settings.Height, Hdr = job.Settings.Hdr,
+            StartTimeSeconds = job.StartTimeSeconds
         }, token);
         await scene.CopyToAsync(stream, token);
         await script.CopyToAsync(stream, token);
@@ -194,7 +204,7 @@ internal sealed class RenderServer : IDisposable
                 !received.Add(message.Frame) || message.Size <= 0 || message.Size > MaxFileSize)
                 throw new InvalidDataException("Invalid frame received from worker.");
 
-            var path = Path.Combine(job.OutputDirectory, $"frame-{message.Frame:D8}.exr");
+            var path = Path.Combine(job.OutputDirectory, $"frame-{message.Frame:D8}.{job.Settings.Extension}");
             var temporary = path + "." + Guid.NewGuid().ToString("N") + ".part";
             try
             {
@@ -226,7 +236,8 @@ internal sealed class RenderServer : IDisposable
 
     private sealed record Batch(int Start, int End);
 
-    private sealed class RenderJob(string id, string outputDirectory, string scenePath, string scriptPath, int totalFrames)
+    private sealed class RenderJob(string id, string outputDirectory, string scenePath, string scriptPath, int totalFrames,
+        RenderSettings settings, double startTimeSeconds)
     {
         private readonly Queue<Batch> retries = new();
         private int nextFrame = 1;
@@ -234,6 +245,8 @@ internal sealed class RenderServer : IDisposable
         public string OutputDirectory { get; } = outputDirectory;
         public string ScenePath { get; } = scenePath;
         public string ScriptPath { get; } = scriptPath;
+        public RenderSettings Settings { get; } = settings;
+        public double StartTimeSeconds { get; } = startTimeSeconds;
         public int TotalFrames { get; } = totalFrames;
         public int CompletedFrames { get; set; }
 

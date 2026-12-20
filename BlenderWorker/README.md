@@ -66,9 +66,14 @@ drivers and a Blender build with support for that backend on every worker.
 The builder port defaults to 48750 and must be free. The worker starts its own builder,
 keeps it for repeated batches of the same job, and requires their `.i` files to match.
 Scene files may contain no streamline objects. Frames use Blender's supported range
-1–1048574, with frame 1 at time zero. Temporary batch files are created in a
+1–1048574, with frame 1 at the coordinator's selected streamline start time
+(zero by default). Later frames advance by 1/24 second; Blender's scene animation
+still starts at frame 1. Update the worker to support a nonzero start time.
+Temporary batch files are created in a
 worker-owned directory under the system temporary directory and removed on normal exit.
 Interrupted or failed jobs end the connection; restart the worker to reconnect.
+The coordinator selects Full HD or 4K and 16-bit OpenEXR (HDR) or 8-bit PNG.
+Update workers when using these settings; older workers support only 4K HDR.
 
 After building, run the focused tests with Python 3:
 

@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="1020" viewBox="0 0 1500 1020" role="img" aria-labelledby="title description">
+  <title id="title">Messages between render farm computers</title>
+  <desc id="description">Sequence of messages between the desktop coordinator and each worker: the worker connects and sends hello, the coordinator sends a job with scene and script files, and the worker returns frame messages followed by done. An error or disconnection returns the unfinished batch to the queue.</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#0b1220"/>
+      <stop offset="1" stop-color="#111d32"/>
+    </linearGradient>
+    <marker id="blue-arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M1 1L11 6L1 11Z" fill="#67c5f5"/>
+    </marker>
+    <marker id="green-arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M1 1L11 6L1 11Z" fill="#6ee7b7"/>
+    </marker>
+    <style>
+      text { font-family: "Segoe UI", Arial, sans-serif; }
+      .eyebrow { fill: #67c5f5; font-size: 15px; font-weight: 700; letter-spacing: 3px; }
+      .title { fill: #f8fafc; font-size: 42px; font-weight: 700; letter-spacing: -1px; }
+      .subtitle { fill: #a9bad0; font-size: 18px; }
+      .card-title { fill: #f3f7fc; font-size: 22px; font-weight: 700; }
+      .message { fill: #f3f7fc; font-size: 20px; font-weight: 700; }
+      .detail { fill: #b7c8da; font-size: 15px; }
+      .muted { fill: #95a9c1; font-size: 14px; }
+      .number { fill: #071523; font-size: 14px; font-weight: 800; text-anchor: middle; }
+      .card { fill: #18263a; stroke: #31465f; stroke-width: 1.5; }
+      .chip { fill: #101e30; stroke: #36506b; stroke-width: 1.2; }
+    </style>
+  </defs>
+  <rect width="1500" height="1020" rx="26" fill="url(#background)"/>
+  <circle cx="1420" cy="65" r="95" fill="#44b1e6" opacity=".06"/>
+  <text x="60" y="58" class="eyebrow">MESSAGE OVERVIEW</text>
+  <text x="60" y="112" class="title">How the computers communicate</text>
+  <text x="60" y="146" class="subtitle">One connection per worker · messages flow from top to bottom · batches repeat</text>
+
+  <!-- Coordinator computer pictogram -->
+  <rect x="95" y="190" width="390" height="130" rx="18" class="card"/>
+  <rect x="120" y="214" width="86" height="57" rx="7" fill="#10243a" stroke="#67c5f5" stroke-width="2"/>
+  <path d="M130 228H196M130 239H179M130 250H187M163 272V282M145 283H181" fill="none" stroke="#67c5f5" stroke-width="2" stroke-linecap="round"/>
+  <text x="225" y="238" class="card-title">Coordinator</text>
+  <text x="225" y="264" class="detail">Desktop server</text>
+  <text x="225" y="288" class="muted">Queue + output storage</text>
+
+  <!-- Worker computer pictograms -->
+  <rect x="1015" y="190" width="390" height="130" rx="18" class="card"/>
+  <rect x="1039" y="214" width="86" height="57" rx="7" fill="#10243a" stroke="#6ee7b7" stroke-width="2"/>
+  <path d="M1049 227H1115M1050 240H1088M1050 250H1104M1082 272V282M1064 283H1100" fill="none" stroke="#6ee7b7" stroke-width="2" stroke-linecap="round"/>
+  <text x="1144" y="238" class="card-title">Worker computer</text>
+  <text x="1144" y="264" class="detail">Blender + local builder</text>
+  <text x="1144" y="288" class="muted">Each worker follows this flow</text>
+
+  <!-- Lifelines -->
+  <path d="M290 320V846M1210 320V846" fill="none" stroke="#496179" stroke-width="2" stroke-dasharray="7 8"/>
+  <rect x="650" y="190" width="200" height="38" rx="19" fill="#1e344c" stroke="#385b77"/>
+  <text x="750" y="214" text-anchor="middle" class="detail">TCP 48760 by default</text>
+
+  <!-- 1. Greeting: worker to coordinator -->
+  <circle cx="290" cy="391" r="5" fill="#6ee7b7"/>
+  <circle cx="1210" cy="391" r="5" fill="#6ee7b7"/>
+  <path d="M1202 391H299" fill="none" stroke="#6ee7b7" stroke-width="3" marker-end="url(#green-arrow)"/>
+  <rect x="530" y="335" width="440" height="45" rx="12" class="chip"/>
+  <circle cx="554" cy="357" r="13" fill="#6ee7b7"/>
+  <text x="554" y="362" class="number">1</text>
+  <path d="M581 349h24v17h-24z M581 350l12 9 12-9" fill="none" stroke="#6ee7b7" stroke-width="1.8" stroke-linejoin="round"/>
+  <text x="617" y="363" class="message">hello</text>
+  <text x="690" y="363" class="detail">worker name · sent on connection</text>
+
+  <!-- 2. Job: coordinator to worker -->
+  <circle cx="290" cy="505" r="5" fill="#67c5f5"/>
+  <circle cx="1210" cy="505" r="5" fill="#67c5f5"/>
+  <path d="M298 505H1201" fill="none" stroke="#67c5f5" stroke-width="3" marker-end="url(#blue-arrow)"/>
+  <rect x="444" y="423" width="612" height="70" rx="12" class="chip"/>
+  <circle cx="468" cy="448" r="13" fill="#67c5f5"/>
+  <text x="468" y="453" class="number">2</text>
+  <path d="M495 436h16l7 7v21h-23z M511 436v7h7 M500 451h13 M500 457h13" fill="none" stroke="#67c5f5" stroke-width="1.8" stroke-linejoin="round"/>
+  <text x="530" y="453" class="message">job</text>
+  <text x="578" y="453" class="detail">job ID + frame range + file sizes</text>
+  <text x="530" y="477" class="detail">followed by .blend scene bytes + .i script bytes</text>
+
+  <!-- Render locally -->
+  <rect x="1240" y="535" width="214" height="94" rx="12" class="card"/>
+  <path d="M1257 558h31v22h-31z M1262 585h21 M1272 580v5 M1262 564h21 M1262 570h15" fill="none" stroke="#67c5f5" stroke-width="1.8" stroke-linecap="round"/>
+  <text x="1301" y="561" class="detail">Render batch</text>
+  <text x="1257" y="607" class="muted">Up to 10 frames</text>
+
+  <!-- 3. Frames: worker to coordinator -->
+  <circle cx="290" cy="661" r="5" fill="#6ee7b7"/>
+  <circle cx="1210" cy="661" r="5" fill="#6ee7b7"/>
+  <path d="M1202 661H299" fill="none" stroke="#6ee7b7" stroke-width="3" marker-end="url(#green-arrow)"/>
+  <rect x="432" y="574" width="636" height="75" rx="12" class="chip"/>
+  <circle cx="456" cy="601" r="13" fill="#6ee7b7"/>
+  <text x="456" y="606" class="number">3</text>
+  <rect x="483" y="588" width="27" height="24" rx="2" fill="none" stroke="#6ee7b7" stroke-width="1.8"/>
+  <circle cx="502" cy="594" r="2" fill="#6ee7b7"/>
+  <path d="M486 608l7-7 5 5 3-3 6 5" fill="none" stroke="#6ee7b7" stroke-width="1.8" stroke-linejoin="round"/>
+  <text x="523" y="606" class="message">frame</text>
+  <text x="593" y="606" class="detail">frame number + byte size + OpenEXR bytes</text>
+  <text x="523" y="632" class="detail">One message and payload per frame; coordinator saves each file</text>
+
+  <!-- 4. Completion: worker to coordinator -->
+  <circle cx="290" cy="768" r="5" fill="#6ee7b7"/>
+  <circle cx="1210" cy="768" r="5" fill="#6ee7b7"/>
+  <path d="M1202 768H299" fill="none" stroke="#6ee7b7" stroke-width="3" marker-end="url(#green-arrow)"/>
+  <rect x="485" y="702" width="530" height="54" rx="12" class="chip"/>
+  <circle cx="509" cy="729" r="13" fill="#6ee7b7"/>
+  <text x="509" y="734" class="number">4</text>
+  <circle cx="548" cy="729" r="12" fill="none" stroke="#6ee7b7" stroke-width="1.8"/>
+  <path d="M542 729l4 4 8-9" fill="none" stroke="#6ee7b7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="570" y="735" class="message">done</text>
+  <text x="638" y="735" class="detail">batch complete; next batch may follow</text>
+  <text x="750" y="817" text-anchor="middle" class="muted">Other connected workers receive their own batches in parallel.</text>
+
+  <!-- Failure and security -->
+  <rect x="95" y="868" width="1310" height="105" rx="16" fill="#1d2b3c" stroke="#455468"/>
+  <path d="M125 903l15-26 15 26z M140 886v8 M140 898v1" fill="none" stroke="#f7c77b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="170" y="895" class="message">If something goes wrong</text>
+  <text x="170" y="922" class="detail">A worker may send an error and disconnect; the coordinator requeues its unfinished batch.</text>
+  <text x="170" y="946" class="muted">Use a trusted isolated network: the farm connection is not authenticated or encrypted.</text>
+</svg>

@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="960" viewBox="0 0 1500 960" role="img" aria-labelledby="title description">
+  <title id="title">Blender render farm architecture</title>
+  <desc id="description">A desktop coordinator sends a Blender scene, field script, and frame batches to multiple workers. Each worker runs Blender with the Streamline plugin and a local StreamlineBuilder. Rendered OpenEXR frames return to the coordinator.</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#0b1220"/>
+      <stop offset="1" stop-color="#111d32"/>
+    </linearGradient>
+    <linearGradient id="worker-background" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#172943"/>
+      <stop offset="1" stop-color="#142238"/>
+    </linearGradient>
+    <marker id="arrow-blue" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M1 1L9 5L1 9Z" fill="#67c5f5"/>
+    </marker>
+    <marker id="arrow-green" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M1 1L9 5L1 9Z" fill="#6ee7b7"/>
+    </marker>
+    <style>
+      text { font-family: "Segoe UI", Arial, sans-serif; }
+      .eyebrow { fill: #67c5f5; font-size: 15px; font-weight: 700; letter-spacing: 3px; }
+      .title { fill: #f8fafc; font-size: 42px; font-weight: 700; letter-spacing: -1px; }
+      .subtitle { fill: #a9bad0; font-size: 18px; }
+      .section { fill: #f3f7fc; font-size: 23px; font-weight: 700; }
+      .small-title { fill: #f3f7fc; font-size: 18px; font-weight: 700; }
+      .body { fill: #c2d0e0; font-size: 16px; }
+      .muted { fill: #95a9c1; font-size: 14px; }
+      .label { fill: #bce7ff; font-size: 14px; font-weight: 600; }
+      .green-label { fill: #a7f3d0; font-size: 14px; font-weight: 600; }
+      .number { fill: #071523; font-size: 14px; font-weight: 800; text-anchor: middle; }
+      .card { fill: #18263a; stroke: #31465f; stroke-width: 1.5; }
+      .inner { fill: #101e30; stroke: #36506b; stroke-width: 1.2; }
+    </style>
+  </defs>
+
+  <rect width="1500" height="960" rx="26" fill="url(#background)"/>
+  <circle cx="1408" cy="70" r="95" fill="#44b1e6" opacity=".06"/>
+  <circle cx="66" cy="896" r="135" fill="#34d399" opacity=".04"/>
+
+  <text x="60" y="58" class="eyebrow">DISTRIBUTED RENDERING</text>
+  <text x="60" y="112" class="title">Blender render farm</text>
+  <text x="60" y="145" class="subtitle">A central queue distributes independent frame batches to GPU workers.</text>
+
+  <!-- Inputs -->
+  <rect x="60" y="235" width="280" height="290" rx="18" class="card"/>
+  <circle cx="93" cy="270" r="14" fill="#67c5f5"/>
+  <text x="93" y="275" class="number">1</text>
+  <text x="120" y="277" class="section">Job inputs</text>
+  <line x1="84" y1="299" x2="316" y2="299" stroke="#31465f"/>
+  <text x="86" y="333" class="small-title">Scene</text>
+  <text x="86" y="356" class="body">.blend file and assets</text>
+  <text x="86" y="393" class="small-title">Vector field</text>
+  <text x="86" y="416" class="body">StreamlineBuilder .i script</text>
+  <text x="86" y="453" class="small-title">Render settings</text>
+  <text x="86" y="476" class="body">Duration + output folder</text>
+  <text x="86" y="504" class="muted">24 fps · frame 1 at time zero</text>
+
+  <!-- Coordinator -->
+  <rect x="410" y="205" width="400" height="350" rx="18" class="card"/>
+  <circle cx="443" cy="240" r="14" fill="#67c5f5"/>
+  <text x="443" y="245" class="number">2</text>
+  <text x="470" y="247" class="section">Desktop coordinator</text>
+  <text x="435" y="280" class="muted">BlenderWorkDistribution · TCP server</text>
+  <rect x="435" y="301" width="350" height="88" rx="12" class="inner"/>
+  <text x="455" y="331" class="small-title">In-memory frame queue</text>
+  <text x="455" y="357" class="body">Assign batches of up to 10 frames</text>
+  <text x="455" y="377" class="muted">Requeue a batch if its worker disconnects</text>
+  <rect x="435" y="405" width="350" height="120" rx="12" class="inner"/>
+  <text x="455" y="435" class="small-title">Monitor &amp; collect</text>
+  <text x="455" y="461" class="body">Show worker status and progress</text>
+  <text x="455" y="486" class="body">Save returned frames and input snapshots</text>
+  <text x="455" y="509" class="muted">Queue does not survive a server restart</text>
+
+  <!-- Worker host -->
+  <rect x="890" y="185" width="550" height="465" rx="20" fill="url(#worker-background)" stroke="#497497" stroke-width="1.5"/>
+  <circle cx="923" cy="220" r="14" fill="#67c5f5"/>
+  <text x="923" y="225" class="number">3</text>
+  <text x="950" y="227" class="section">Worker machine</text>
+  <rect x="1266" y="204" width="148" height="29" rx="14" fill="#233d52"/>
+  <text x="1340" y="224" text-anchor="middle" class="label">REPEAT N TIMES</text>
+  <text x="915" y="258" class="muted">Each worker connects to the coordinator</text>
+
+  <rect x="915" y="278" width="500" height="80" rx="12" class="inner"/>
+  <text x="935" y="309" class="small-title">BlenderWorker</text>
+  <text x="935" y="336" class="body">Receives inputs · starts processes · returns frames</text>
+
+  <path d="M1034 358V390" fill="none" stroke="#67c5f5" stroke-width="2" marker-end="url(#arrow-blue)"/>
+  <path d="M1296 358V390" fill="none" stroke="#67c5f5" stroke-width="2" marker-end="url(#arrow-blue)"/>
+  <rect x="915" y="392" width="225" height="138" rx="12" class="inner"/>
+  <text x="934" y="424" class="small-title">Blender</text>
+  <text x="934" y="449" class="body">Streamline plugin</text>
+  <text x="934" y="474" class="body">Cycles GPU rendering</text>
+  <text x="934" y="500" class="muted">One EXR per frame</text>
+  <rect x="1190" y="392" width="225" height="138" rx="12" class="inner"/>
+  <text x="1209" y="424" class="small-title">StreamlineBuilder</text>
+  <text x="1209" y="449" class="body">Reads the .i script</text>
+  <text x="1209" y="474" class="body">Integrates vector field</text>
+  <text x="1209" y="500" class="muted">Returns tube geometry</text>
+  <path d="M1142 452H1187" fill="none" stroke="#67c5f5" stroke-width="2" marker-end="url(#arrow-blue)"/>
+  <path d="M1188 475H1143" fill="none" stroke="#6ee7b7" stroke-width="2" marker-end="url(#arrow-green)"/>
+  <text x="1165" y="555" text-anchor="middle" class="muted">Plugin ↔ builder: localhost TCP 48750 by default</text>
+  <text x="1165" y="580" text-anchor="middle" class="muted">Builder is reused across batches of the same job</text>
+  <text x="1165" y="618" text-anchor="middle" class="label">Multiple workers render different batches in parallel</text>
+
+  <!-- Connections -->
+  <path d="M340 376H407" fill="none" stroke="#67c5f5" stroke-width="2.5" marker-end="url(#arrow-blue)"/>
+  <path d="M810 332H887" fill="none" stroke="#67c5f5" stroke-width="2.5" marker-end="url(#arrow-blue)"/>
+  <text x="850" y="301" text-anchor="middle" class="label">batch +</text>
+  <text x="850" y="320" text-anchor="middle" class="label">.blend + .i</text>
+  <text x="850" y="360" text-anchor="middle" class="muted">TCP 48760</text>
+  <path d="M890 590H860V696H813" fill="none" stroke="#6ee7b7" stroke-width="2.5" marker-end="url(#arrow-green)"/>
+  <text x="847" y="621" text-anchor="end" class="green-label">EXR frames</text>
+
+  <!-- Output -->
+  <rect x="410" y="625" width="400" height="160" rx="18" class="card"/>
+  <circle cx="443" cy="660" r="14" fill="#6ee7b7"/>
+  <text x="443" y="665" class="number">4</text>
+  <text x="470" y="667" class="section">Collected output</text>
+  <text x="435" y="701" class="body">render-&lt;id&gt; / frame-########.exr</text>
+  <text x="435" y="729" class="body">3840 × 2160 · 16-bit OpenEXR</text>
+  <text x="435" y="757" class="muted">Scene and script snapshots · no video assembly</text>
+  <path d="M610 555V622" fill="none" stroke="#6ee7b7" stroke-width="2" stroke-dasharray="5 6" marker-end="url(#arrow-green)"/>
+
+  <!-- Constraints -->
+  <line x1="60" y1="830" x2="1440" y2="830" stroke="#304157"/>
+  <text x="60" y="864" class="small-title">Operational notes</text>
+  <text x="60" y="891" class="body">Trusted isolated network only: farm TCP has no authentication or encryption.</text>
+  <text x="60" y="917" class="muted">Only the .blend and .i files are transferred; pack assets or make them available on each worker. A supported GPU is required.</text>
+</svg>

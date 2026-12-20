@@ -23,6 +23,10 @@ desktop server and the BlenderWorker console application. Use them **only on a
 trusted, isolated network**: the TCP connection on port 48760 has no
 authentication or encryption, and scene files and scripts must be trusted.
 
+![Blender render farm architecture](docs/blender-render-farm.svg)
+
+![Messages between render farm computers](docs/blender-farm-messages.svg)
+
 Build the solution with `dotnet build .\BlenderDistribution.sln`, then start the
 desktop server:
 

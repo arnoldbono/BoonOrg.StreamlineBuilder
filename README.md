@@ -74,7 +74,7 @@ for workers; each worker also needs its local builder port available.
 For example, on a Windows worker:
 
 ```powershell
-dotnet .\BlenderWorker\bin\Debug\net10.0\BlenderWorker.dll `
+dotnet .\BlenderWorker\bin\Debug\net11.0\BlenderWorker.dll `
   --server 192.168.1.10 --port 48760 `
   --blender "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" `
   --builder "C:\path\to\BoonOrg.StreamlineBuilder.dll"
@@ -89,7 +89,7 @@ application bundle:
 ```bash
 dotnet build ./BlenderDistribution.sln
 
-dotnet ./BlenderWorker/bin/Debug/net10.0/BlenderWorker.dll \
+dotnet ./BlenderWorker/bin/Debug/net11.0/BlenderWorker.dll \
   --server 127.0.0.1 --port 48760 \
   --blender "/Applications/Blender.app/Contents/MacOS/Blender" \
   --builder "$(pwd)/bin/Debug/net11.0/BoonOrg.StreamlineBuilder.dll" \
@@ -98,7 +98,7 @@ dotnet ./BlenderWorker/bin/Debug/net10.0/BlenderWorker.dll \
 
 Replace `127.0.0.1` with the IP address of the Blender work-distribution server.
 If the packages are built in Release configuration, use the matching
-`bin/Release/net10.0` and `bin/Release/net11.0` output paths instead.
+`bin/Release/net11.0` output path instead.
 
 ## Input
 

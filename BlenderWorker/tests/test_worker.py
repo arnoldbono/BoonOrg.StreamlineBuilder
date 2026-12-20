@@ -12,7 +12,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKER = ROOT / "bin" / "Debug" / "net10.0" / "BlenderWorker.dll"
+WORKER = ROOT / "bin" / "Debug" / "net11.0" / "BlenderWorker.dll"
 DOTNET = shutil.which("dotnet")
 
 

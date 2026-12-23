@@ -13,6 +13,13 @@ Requires the .NET 10 SDK or newer.
 dotnet run --project .\BoonOrg.StreamlineBuilder.csproj -- --file .\examples\lorenz.i --port 48750
 ```
 
+On macOS, use the same project with Unix paths:
+
+```bash
+dotnet run --project ./BoonOrg.StreamlineBuilder.csproj -- \
+  --file ./examples/lorenz.i --port 48750
+```
+
 Stop with Ctrl+C. ImageSharp 4 is required by the BoonOrg add-ins; Release
 builds require a valid Six Labors license. See the package's licensing terms.
 
@@ -23,6 +30,10 @@ desktop server and the BlenderWorker console application. Use them **only on a
 trusted, isolated network**: the TCP connection on port 48760 has no
 authentication or encryption, and scene files and scripts must be trusted.
 
+![Blender render farm architecture](docs/blender-render-farm.svg)
+
+![Messages between render farm computers](docs/blender-farm-messages.svg)
+
 Build the solution with `dotnet build .\BlenderDistribution.sln`, then start the
 desktop server:
 
@@ -30,19 +41,35 @@ desktop server:
 dotnet run --project .\BlenderWorkDistribution\BlenderWorkDistribution.csproj
 ```
 
+On macOS, build the solution and start the desktop server with:
+
+```bash
+dotnet build ./BlenderDistribution.sln
+dotnet run --project ./BlenderWorkDistribution/BlenderWorkDistribution.csproj
+```
+
 No `--file` argument is needed for BlenderWorkDistribution. In VS Code, choose
 the **C#: BlenderWorkDistribution** launch configuration to start the GUI.
 The separate standalone StreamlineBuilder still requires `--file`.
 
 Select a `.blend` scene, the corresponding StreamlineBuilder `.i` script, an
-output folder, and a whole-number duration in seconds. Start the render; the
+output folder, a streamline start time, a whole-number duration in seconds, a
+resolution, and whether to use HDR. Start the render; the
 window displays connected workers and their current frame ranges. Each worker
 receives the scene and script and renders batches of at most 10 frames. A
 disconnected worker's batch is returned to the queue. Results are saved in a
 new `render-<id>` subfolder, along with snapshots of the scene and script.
 
-The output is one 3840 × 2160, 16-bit OpenEXR frame per frame, rendered with
-Cycles at 24 fps starting at frame 1. The files are not assembled into a video.
+Choose Full HD (1920 × 1080) or 4K (3840 × 2160). HDR saves 16-bit OpenEXR
+frames; disabling HDR saves 8-bit PNG frames. The default is 4K HDR. Frames are
+rendered with Cycles at 24 fps starting at frame 1 and are not assembled into a video.
+Update the workers to use Full HD or PNG; older workers can only render 4K HDR.
+The start time defaults to zero and must be a non-negative number of seconds.
+It offsets the time sent to StreamlineBuilder: frame 1 uses the chosen time and
+each following frame adds 1/24 second. For example, 55 starts with the
+streamline at 55 seconds. Blender scene animation and output filenames still
+start at frame 1. Update every worker to use a nonzero start time; older
+workers are disconnected and their batches requeued.
 Each worker requires a Cycles-compatible GPU and drivers; it fails explicitly
 if it cannot find one rather than falling back to CPU rendering.
 All scene assets must be packed into the `.blend` file or use absolute paths
@@ -62,7 +89,7 @@ To render a static collection, save its name in the scene's Streamline
 For example, on a Windows worker:
 
 ```powershell
-dotnet .\BlenderWorker\bin\Debug\net10.0\BlenderWorker.dll `
+dotnet .\BlenderWorker\bin\Debug\net11.0\BlenderWorker.dll `
   --server 192.168.1.10 --port 48760 `
   --blender "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" `
   --builder "C:\path\to\BoonOrg.StreamlineBuilder.dll"
@@ -70,6 +97,23 @@ dotnet .\BlenderWorker\bin\Debug\net10.0\BlenderWorker.dll `
 
 Replace the example address and paths with those for your installation.
 See [BlenderWorker/README.md](BlenderWorker/README.md) for additional options.
+
+On macOS, build both packages and start a worker with Blender from the standard
+application bundle:
+
+```bash
+dotnet build ./BlenderDistribution.sln
+
+dotnet ./BlenderWorker/bin/Debug/net11.0/BlenderWorker.dll \
+  --server 127.0.0.1 --port 48760 \
+  --blender "/Applications/Blender.app/Contents/MacOS/Blender" \
+  --builder "$(pwd)/bin/Debug/net11.0/BoonOrg.StreamlineBuilder.dll" \
+  --builder-port 48750 --name "$(hostname -s)"
+```
+
+Replace `127.0.0.1` with the IP address of the Blender work-distribution server.
+If the packages are built in Release configuration, use the matching
+`bin/Release/net11.0` output path instead.
 
 ## Input
 
@@ -143,3 +187,27 @@ after building to exercise static collection requests.
 For a real Blender integration check, pass the worker DLL, builder DLL, Blender
 executable, a test `.blend` scene, and its `.i` script as five arguments after
 `--`. This renders and verifies 24 4K OpenEXR frames in a temporary directory.
+
+On macOS, run the PowerShell test scripts with `pwsh` after starting the
+applicable server in another Terminal window:
+
+```bash
+dotnet run --project ./BoonOrg.StreamlineBuilder.csproj -- \
+  --file ./tests/time-field.i --port 48750
+
+pwsh -File ./tests/protocol.ps1 -Port 48750
+
+dotnet run --project ./tests/distribution/distribution.csproj
+python3 -B -m unittest discover -s ./BlenderWorker/tests -v
+```
+
+For the incremental geometry and cache tests, start the server with the Lorenz
+example, then run:
+
+```bash
+dotnet run --project ./BoonOrg.StreamlineBuilder.csproj -- \
+  --file ./examples/lorenz.i --port 48750
+
+pwsh -File ./tests/delta.ps1 -Port 48750
+pwsh -File ./tests/cache.ps1
+```

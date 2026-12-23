@@ -80,12 +80,13 @@ internal static class Worker
             try
             {
                 sendingOutput = true;
-                await WireProtocol.WriteMessageAsync(network, new WireMessage { Type = "hello", Name = options.Name }, cancellation);
+                await WireProtocol.WriteMessageAsync(network, new WireMessage
+                    { Type = "hello", Name = options.Name, SupportsRenderSettings = true, SupportsStartTime = true }, cancellation);
                 sendingOutput = false;
                 while (true)
                 {
                     WireMessage job = await WireProtocol.ReadMessageAsync<WireMessage>(network, cancellation);
-                    ValidateJob(job);
+                    RenderSettings settings = ValidateJob(job);
                     string batch = Path.Combine(workspace, Guid.NewGuid().ToString("N"));
                     Directory.CreateDirectory(batch);
                     string scenePath = Path.Combine(batch, "scene.blend");
@@ -109,12 +110,12 @@ internal static class Worker
                         if (!await FilesEqualAsync(jobScript!, inputPath, cancellation))
                             throw new InvalidDataException("A repeated job ID supplied a different builder script.");
                     }
-                    await RenderAsync(options, builder!, scenePath, batch, script, job, cancellation);
+                    await RenderAsync(options, builder!, scenePath, batch, script, job, settings, cancellation);
 
                     for (int frame = job.StartFrame; frame <= job.EndFrame; frame++)
                     {
                         if (builder!.HasExited) throw new InvalidOperationException("Builder exited unexpectedly.");
-                        string path = Path.Combine(batch, $"frame-{frame:D8}.exr");
+                        string path = Path.Combine(batch, $"frame-{frame:D8}.{settings.Extension}");
                         await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 131072, true);
                         if (file.Length == 0) throw new InvalidDataException($"Rendered frame {frame} is empty.");
                         sendingOutput = true;
@@ -151,7 +152,7 @@ internal static class Worker
         }
     }
 
-    private static void ValidateJob(WireMessage job)
+    private static RenderSettings ValidateJob(WireMessage job)
     {
         if (job.Type != "job" || string.IsNullOrWhiteSpace(job.JobId))
             throw new InvalidDataException("Expected a job with a nonempty jobId.");
@@ -159,6 +160,8 @@ internal static class Worker
             throw new InvalidDataException($"Frame range must be within 1..{MaxFrame}.");
         if (job.SceneBytes <= 0 || job.ScriptBytes <= 0)
             throw new InvalidDataException("Scene and script lengths must be positive.");
+        WireProtocol.ValidateStartTime(job.StartTimeSeconds);
+        return job.GetRenderSettings();
     }
 
     private static async Task ReceiveFileAsync(Stream source, string path, long length, CancellationToken cancellation)
@@ -247,13 +250,17 @@ internal static class Worker
     }
 
     private static async Task RenderAsync(Options options, Process builder, string scene, string output,
-        string script, WireMessage job, CancellationToken cancellation)
+        string script, WireMessage job, RenderSettings settings, CancellationToken cancellation)
     {
         var info = StartInfo(options.Blender);
         foreach (string arg in new[] { "--background", "--python-exit-code", "1", "--python", script, "--",
                      scene, output, options.BuilderPort.ToString(System.Globalization.CultureInfo.InvariantCulture),
                      job.StartFrame.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                     job.EndFrame.ToString(System.Globalization.CultureInfo.InvariantCulture) })
+                     job.EndFrame.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                     settings.Width.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                     settings.Height.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                     settings.Extension,
+                     job.StartTimeSeconds.ToString("R", System.Globalization.CultureInfo.InvariantCulture) })
             info.ArgumentList.Add(arg);
         using var process = new Process { StartInfo = info };
         string? renderError = null;

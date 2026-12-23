@@ -56,6 +56,8 @@ Every worker needs Blender with the StreamlinePlugin installed and enabled, and
 a local build or published copy of StreamlineBuilder. The worker starts the
 builder with the transferred `.i` script. Open TCP port 48760 on the server
 for workers; each worker also needs its local builder port available.
+To render a static collection, save its name in the scene's Streamline
+**Collection Name** setting and install the collection-capable plugin on every worker.
 
 For example, on a Windows worker:
 
@@ -71,10 +73,16 @@ See [BlenderWorker/README.md](BlenderWorker/README.md) for additional options.
 
 ## Input
 
-The file is a BoonOrg script. Define a vector expression named `VectorField`
+The file is a BoonOrg script. For streamlines, define a vector expression named `VectorField`
 in terms of `x`, `y`, `z`, and optionally `t` (the requested frame time in
 seconds). `t` is supplied by the application and must not be redefined.
 The [Lorenz example](examples/lorenz.i) demonstrates the syntax.
+
+The Horn add-in is also registered. Static-only scripts may define named
+triangle mesh collections without a `VectorField`; see [Horns.i](examples/Horns.i).
+The plugin can request the collection's meshes and materials by name. Collection
+geometry is static and is loaded at time zero. Streamline requests still require
+`VectorField`.
 
 Integration step size and maximum step count come from each client request
 (the Blender defaults are `0.01` and `100`). They override any `StepSize`
@@ -96,9 +104,10 @@ of Lorenz can diverge. Integration is confined to the bounding box
 (-500, -500, -500) to (500, 500, 500): a streamline ends at the last point inside
 the box, and a seed outside the box is reported as an error. The file is read
 again for each request so frame time can affect the field and its settings.
-Scripts should define the field and settings, rather than integrate or export
-geometry. `loop`/`end` are not supported. Lights and materials are not yet
-part of the protocol.
+Scripts should define the field and settings or construct static collections,
+rather than integrate or export geometry. `loop`/`end` are not supported.
+Lights are not part of the protocol; material properties are transferred for
+static collections.
 
 The first request for an object name registers its world-space seed. Moving
 the object later does not change the seed; renaming it creates a new one.
@@ -129,6 +138,8 @@ mesh of a fresh integration.
 
 Run `dotnet run --project .\tests\distribution\distribution.csproj` to exercise
 batch assignment, input transfer, frame collection and retry after disconnection.
+Run `python3 -B -m unittest discover -s tests -p test_collection_protocol.py -v`
+after building to exercise static collection requests.
 For a real Blender integration check, pass the worker DLL, builder DLL, Blender
 executable, a test `.blend` scene, and its `.i` script as five arguments after
 `--`. This renders and verifies 24 4K OpenEXR frames in a temporary directory.

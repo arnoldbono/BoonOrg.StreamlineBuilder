@@ -60,6 +60,9 @@ def main():
     bpy.ops.wm.open_mainfile(filepath=scene_path)
     scene = bpy.context.scene
     settings = scene.streamline
+    stored_collection = settings.get("collection_name", "") if hasattr(settings, "get") else ""
+    if stored_collection and not hasattr(settings, "collection_name"):
+        raise RuntimeError("The installed Streamline Plugin does not support static collections")
     settings.port = port
     settings.mode = "GEOMETRY"
     settings.final_on_render = False
@@ -84,8 +87,9 @@ def main():
         raise RuntimeError("Streamline Plugin render_pre handler is not installed")
     calls = []
 
-    def has_streamlines(current_scene):
-        return any(obj.type == "MESH" and obj.streamline.enabled for obj in current_scene.objects)
+    def has_geometry(current_scene):
+        return (bool(getattr(current_scene.streamline, "collection_name", "").strip())
+                or any(obj.type == "MESH" and obj.streamline.enabled for obj in current_scene.objects))
 
     def checked_render_pre(*args):
         original_refresh = plugin.refresh
@@ -94,7 +98,7 @@ def main():
         def checked_refresh(*refresh_args, **refresh_kwargs):
             try:
                 result = original_refresh(*refresh_args, **refresh_kwargs)
-                refresh_calls.append(bool(result) or not has_streamlines(refresh_args[0]))
+                refresh_calls.append(bool(result) or not has_geometry(refresh_args[0]))
                 return result
             except BaseException:
                 refresh_calls.append(False)
@@ -114,7 +118,7 @@ def main():
     try:
         for frame in range(first, last + 1):
             scene.frame_set(frame)
-            if has_streamlines(scene) and not plugin.refresh(scene):
+            if has_geometry(scene) and not plugin.refresh(scene):
                 raise RuntimeError(f"Streamline refresh failed for frame {frame}: {settings.status}")
             calls.clear()
             path = os.path.join(output, f"frame-{frame:08d}.exr")

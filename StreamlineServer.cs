@@ -62,13 +62,43 @@ internal sealed class StreamlineServer(BoonGeometrySource source, int port)
                     var meshId = BitConverter.ToUInt64(extension, 8);
                     var nameBytes = new byte[nameLength];
                     if (!await ReadExactly(stream, nameBytes, cancellation)) return;
+                    var name = Utf8.GetString(nameBytes);
+                    if (name.Contains('\0')) { WriteHeader(stream, version, 1, type, null); return; }
+                    if (type == 4 && version == 4)
+                    {
+                        if (flags != 0 || time != 0 || stepSize != 0 || steps != 0 ||
+                            knownVertices != 0 || knownTriangles != 0 || meshId != 0 ||
+                            header.AsSpan(32, 24).IndexOfAnyExcept((byte)0) >= 0)
+                        {
+                            WriteHeader(stream, version, 1, type, null);
+                            continue;
+                        }
+                        PreparedCollectionMesh[] collection;
+                        try
+                        {
+                            collection = PrepareCollection(source.GetCollection(name));
+                        }
+                        catch (CollectionNotFoundException e)
+                        {
+                            Console.Error.WriteLine(e.Message);
+                            WriteHeader(stream, version, 4, type, null);
+                            continue;
+                        }
+                        catch (Exception e)
+                        {
+                            Console.Error.WriteLine($"Collection '{name}': {e}");
+                            WriteHeader(stream, version, 3, type, null);
+                            continue;
+                        }
+                        WriteHeader(stream, version, 0, type, null);
+                        WriteCollection(stream, collection);
+                        continue;
+                    }
                     if (!double.IsFinite(stepSize) || stepSize == 0 || steps is 0 or > int.MaxValue)
                     {
                         WriteHeader(stream, version, 1, type, null);
                         continue;
                     }
-                    var name = Utf8.GetString(nameBytes);
-                    if (name.Contains('\0')) { WriteHeader(stream, version, 1, type, null); return; }
                     var proposedSeed = new[] { BitConverter.ToDouble(header, 32), BitConverter.ToDouble(header, 40), BitConverter.ToDouble(header, 48) };
                     if (flags == 1 && !proposedSeed.All(double.IsFinite))
                     {
@@ -139,6 +169,53 @@ internal sealed class StreamlineServer(BoonGeometrySource source, int port)
             read += n;
         }
         return true;
+    }
+
+    private sealed record PreparedCollectionMesh(byte[] Name, byte[] MaterialName, CollectionMesh Item);
+
+    private static PreparedCollectionMesh[] PrepareCollection(CollectionMesh[] items)
+    {
+        if (items.Length is 0 or > 1024)
+            throw new InvalidOperationException("A collection must contain 1 to 1024 meshes.");
+        long vertices = 0, triangles = 0;
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        return items.Select(item =>
+        {
+            var name = Utf8.GetBytes(item.Name);
+            var materialName = item.Material == null ? Array.Empty<byte>() : Utf8.GetBytes(item.Material.Name);
+            if (name.Length is 0 or > 1024 || name.Contains((byte)0) ||
+                materialName.Length > 1024 || materialName.Contains((byte)0) ||
+                (item.Material != null && materialName.Length == 0) || !names.Add(item.Name))
+                throw new InvalidOperationException("A collection contains an invalid or duplicate name.");
+            if (item.Mesh.Indices.IsEmpty)
+                throw new InvalidOperationException($"Collection mesh '{item.Name}' has no triangles.");
+            vertices += item.Mesh.Positions.Length / 3;
+            triangles += item.Mesh.Indices.Length / 3;
+            if (vertices > 50_000_000 || triangles > 100_000_000)
+                throw new InvalidOperationException("The collection exceeds the mesh size limit.");
+            return new PreparedCollectionMesh(name, materialName, item);
+        }).ToArray();
+    }
+
+    private static void WriteCollection(Stream stream, PreparedCollectionMesh[] items)
+    {
+        using var writer = new BinaryWriter(stream, Utf8, leaveOpen: true);
+        writer.Write((uint)items.Length);
+        foreach (var prepared in items)
+        {
+            var item = prepared.Item;
+            writer.Write((uint)prepared.Name.Length);
+            writer.Write((uint)prepared.MaterialName.Length);
+            writer.Write((uint)(item.Mesh.Positions.Length / 3));
+            writer.Write((uint)(item.Mesh.Indices.Length / 3));
+            writer.Write(item.Material == null ? 0u : 1u);
+            foreach (var value in item.Material?.Values ?? new float[6]) writer.Write(value);
+            writer.Write(prepared.Name);
+            writer.Write(prepared.MaterialName);
+            stream.Write(MemoryMarshal.AsBytes(item.Mesh.Positions.Span));
+            stream.Write(MemoryMarshal.AsBytes(item.Mesh.Normals.Span));
+            stream.Write(MemoryMarshal.AsBytes(item.Mesh.Indices.Span));
+        }
     }
 
     // Version 3 responses are 48 bytes; version 4 appends meshId, flags (bit 0 = replace), base counts and a reserved word.

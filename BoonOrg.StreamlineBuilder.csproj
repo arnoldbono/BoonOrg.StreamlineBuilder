@@ -10,8 +10,9 @@
   <ItemGroup>
     <Compile Remove="tests\**\*.cs" />
     <Compile Remove="BlenderWorkDistribution\**\*.cs;BlenderWorker\**\*.cs" />
-    <PackageReference Include="BoonOrg.Core" Version="1.7.0" />
-    <PackageReference Include="BoonOrg.Bfcs" Version="1.7.0" />
+    <PackageReference Include="BoonOrg.Core" Version="1.8.0" />
+    <PackageReference Include="BoonOrg.Bfcs" Version="1.8.0" />
+    <PackageReference Include="BoonOrg.Horn" Version="1.2.0" />
     <PackageReference Include="SixLabors.ImageSharp" Version="4.1.4" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
   </ItemGroup>

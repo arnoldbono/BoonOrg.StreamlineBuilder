@@ -2,6 +2,7 @@ using Bfcs.Expressions;
 using Bfcs.MathObjects;
 using Bfcs.MathOperations;
 using BoonOrg.Commands;
+using BoonOrg.Geometry;
 using BoonOrg.Geometry.Creators;
 using BoonOrg.Geometry.Services;
 using BoonOrg.Identification;
@@ -29,15 +30,21 @@ internal sealed class BoonGeometrySource
     public BoonGeometrySource(string file)
     {
         _file = file;
-        _resolver = Resolver.Builder().Build("BFCS");
+        _resolver = Resolver.Builder().Build("BFCS", ["BoonOrg.Horn"]);
     }
 
     public void Validate()
     {
-        lock (_lock) Load(0);
+        lock (_lock)
+        {
+            var (document, container) = Load(0);
+            if (container.FindByName<IEVector3D>("VectorField") == null &&
+                (document.Get<ITrimeshCollections>()?.Count ?? 0) == 0)
+                throw new InvalidOperationException("Input must define VectorField or a triangle mesh collection.");
+        }
     }
 
-    private IIdentifiableContainer Load(double time)
+    private (IDocument Document, IIdentifiableContainer Container) Load(double time)
     {
         var document = _resolver.Resolve<IDocumentServer>().Prepare(_file)
             ?? throw new InvalidOperationException("Could not prepare input document.");
@@ -82,16 +89,49 @@ internal sealed class BoonGeometrySource
             }
         }
         finally { executer.Stop(); }
-        if (container.FindByName<IEVector3D>("VectorField") == null)
-            throw new InvalidOperationException("Input must define the vector expression VectorField.");
-        return container;
+        return (document, container);
+    }
+
+    private static IEVector3D RequireField(IIdentifiableContainer container) =>
+        container.FindByName<IEVector3D>("VectorField")
+        ?? throw new InvalidOperationException("Streamline requests require the vector expression VectorField.");
+
+    public CollectionMesh[] GetCollection(string name)
+    {
+        lock (_lock)
+        {
+            var (document, _) = Load(0);
+            var collection = document.Get<ITrimeshCollections>()?.Get(name)
+                ?? throw new CollectionNotFoundException(name);
+            return collection.Items.Select(item =>
+            {
+                var name = item.Mesh.Identification.Name;
+                var mesh = ConvertMesh(item.Mesh)
+                    ?? throw new InvalidOperationException($"Collection mesh '{name}' is invalid.");
+                CollectionMaterial? material = null;
+                if (item.Material != null)
+                {
+                    var pbr = item.Material.PbrProperty
+                        ?? throw new InvalidOperationException($"Material for '{name}' has no PBR properties.");
+                    var color = pbr.Colour
+                        ?? throw new InvalidOperationException($"Material for '{name}' has no color.");
+                    float[] values = [color.Red, color.Green, color.Blue, color.Alpha, pbr.MetallicRatio, pbr.RoughnessRatio];
+                    if (values.Any(value => !float.IsFinite(value) || value < 0 || value > 1))
+                        throw new InvalidOperationException($"Material for '{name}' contains invalid values.");
+                    material = new CollectionMaterial(item.Material.Identification.Name, values);
+                }
+                return new CollectionMesh(name, mesh, material);
+            }).ToArray();
+        }
     }
 
     public MeshData GetBounds(double time, double[] seed)
     {
         lock (_lock)
         {
-            var radius = GetRadius(Load(time));
+            var (_, container) = Load(time);
+            RequireField(container);
+            var radius = GetRadius(container);
             var min = seed.Select(value => (float)(value - radius)).ToArray();
             var max = seed.Select(value => (float)(value + radius)).ToArray();
             if (min.Any(value => !float.IsFinite(value)) || max.Any(value => !float.IsFinite(value)) ||
@@ -170,8 +210,8 @@ internal sealed class BoonGeometrySource
     private Computed ComputeMesh(double time, double[] seed, double stepSize, int steps, ITrajectory3D? trajectory,
         int previousSteps, TubeContinuation? continuation)
     {
-        var container = Load(time);
-        var field = container.FindByName<IEVector3D>("VectorField");
+        var (_, container) = Load(time);
+        var field = RequireField(container);
         var settings = _resolver.Resolve<IIntegrationSettings>();
         settings.StepSize = stepSize;
         settings.Steps = steps;
@@ -231,6 +271,14 @@ internal sealed class BoonGeometrySource
             .TrajectoryToTubularTrimesh(trajectory, radius, 2, "Streamline", ref continuation);
         if (mesh == null || (extending && mesh.TriangleCount == 0))
             return new Computed(null, trajectory, continuation, false);
+        var result = ConvertMesh(mesh);
+        if (result == null)
+            return new Computed(CreateCube((float)(2 * radius)), null, null, true);
+        return new Computed(result, trajectory, continuation, false);
+    }
+
+    private MeshData? ConvertMesh(ITrimesh mesh)
+    {
         var positions = mesh.Vertices.SelectMany(p => new[] { (float)p.X, (float)p.Y, (float)p.Z }).ToArray();
         var meshNormals = _resolver.Resolve<ITrimeshPropertyNormalsService>().GetNormals(mesh)
             ?? throw new InvalidOperationException("BoonOrg returned a mesh without normals.");
@@ -239,8 +287,7 @@ internal sealed class BoonGeometrySource
         if (positions.Length == 0 || normals.Length != positions.Length || indices.Length % 3 != 0 ||
             positions.Any(x => !float.IsFinite(x)) || normals.Any(x => !float.IsFinite(x)) ||
             indices.Any(i => i >= positions.Length / 3))
-            return new Computed(CreateCube((float)(2 * radius)), null, null, true);
-        // $"BoonOrg returned an invalid mesh: {positions.Length} position values, {normals.Length} normal values, {indices.Length} indices, nonfinite positions={positions.Count(x => !float.IsFinite(x))}, nonfinite normals={normals.Count(x => !float.IsFinite(x))}, invalid indices={indices.Count(i => i >= positions.Length / 3)}."
+            return null;
         var min = new[] { float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity };
         var max = new[] { float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity };
         for (var i = 0; i < positions.Length; i++)
@@ -248,7 +295,7 @@ internal sealed class BoonGeometrySource
             min[i % 3] = Math.Min(min[i % 3], positions[i]);
             max[i % 3] = Math.Max(max[i % 3], positions[i]);
         }
-        return new Computed(new MeshData(positions, normals, indices, min, max), trajectory, continuation, false);
+        return new MeshData(positions, normals, indices, min, max);
     }
 
     private static double GetRadius(IIdentifiableContainer container)
@@ -421,6 +468,11 @@ internal sealed class BoonGeometrySource
 
 internal sealed record MeshData(ReadOnlyMemory<float> Positions, ReadOnlyMemory<float> Normals,
     ReadOnlyMemory<uint> Indices, float[] Min, float[] Max);
+
+internal sealed record CollectionMaterial(string Name, float[] Values);
+internal sealed record CollectionMesh(string Name, MeshData Mesh, CollectionMaterial? Material);
+internal sealed class CollectionNotFoundException(string name)
+    : Exception($"Triangle mesh collection '{name}' was not found.");
 
 // BaseVertexCount and BaseTriangleCount are what the client keeps; Mesh holds the new vertices and triangles
 // (all of them when Replace is set) and the bounds of the complete mesh.

@@ -69,6 +69,9 @@ Scene files may contain no streamline objects. Frames use Blender's supported ra
 1–1048574, with frame 1 at time zero. Temporary batch files are created in a
 worker-owned directory under the system temporary directory and removed on normal exit.
 Interrupted or failed jobs end the connection; restart the worker to reconnect.
+For static geometry, set the scene's Streamline **Collection Name** before saving
+the `.blend`, and install the collection-capable plugin on each worker. The worker
+loads the collection before rendering and reports an error if loading fails.
 
 After building, run the focused tests with Python 3:
 

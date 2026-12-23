@@ -12,16 +12,19 @@ CODE = compile(SCRIPT.read_bytes(), str(SCRIPT), "exec")
 
 
 class RenderWorkerTests(unittest.TestCase):
-    def run_script(self, enabled, results, devices=None, preferences=None):
+    def run_script(self, enabled, results, devices=None, preferences=None, collection_name="", legacy_collection=""):
         plugin = types.ModuleType("streamline_plugin")
         plugin.bl_info = {"name": "Streamline Plugin"}
         plugin.refresh = Mock(side_effect=results)
         obj = types.SimpleNamespace(type="MESH", streamline=types.SimpleNamespace(enabled=enabled))
         scene = types.SimpleNamespace(
-            objects=[obj], streamline=types.SimpleNamespace(status="test status"),
+            objects=[obj], streamline=types.SimpleNamespace(status="test status", collection_name=collection_name),
             render=types.SimpleNamespace(image_settings=types.SimpleNamespace()),
             cycles=types.SimpleNamespace(device="CPU"), frame_set=Mock(),
         )
+        if legacy_collection:
+            del scene.streamline.collection_name
+            scene.streamline.get = lambda name, default: legacy_collection if name == "collection_name" else default
         if devices is None:
             devices = [types.SimpleNamespace(name="GPU", type="OPTIX", use=False)]
         if preferences is None:
@@ -112,6 +115,18 @@ class RenderWorkerTests(unittest.TestCase):
     def test_false_render_pre_refresh_fails(self):
         with self.assertRaisesRegex(RuntimeError, "render_pre refresh failed"):
             self.run_script(True, [True, False])
+
+    def test_collection_only_scene_refreshes_before_render(self):
+        plugin, _ = self.run_script(False, [True, True], collection_name="Horn Collection")
+        self.assertEqual(plugin.refresh.call_count, 2)
+
+    def test_collection_refresh_failure_stops_render(self):
+        with self.assertRaisesRegex(RuntimeError, "Streamline refresh failed"):
+            self.run_script(False, [False], collection_name="Horn Collection")
+
+    def test_collection_requires_a_compatible_plugin(self):
+        with self.assertRaisesRegex(RuntimeError, "does not support static collections"):
+            self.run_script(False, [], legacy_collection="Horn Collection")
 
 
 if __name__ == "__main__":

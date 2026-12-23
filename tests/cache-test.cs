@@ -20,6 +20,15 @@ void Check(bool result, string description)
     if (!result) throw new Exception(description);
     Console.WriteLine("PASS " + description);
 }
+File.WriteAllText(script, """
+    var: VectorField = [-y, x, 1];
+    call: AddHorn(name = horn, radius1 = 0, radius2 = 1.15, center = [0, 0, 0], angle1 = 85, angle2 = 90, height = 2);
+    call: HornToTrimesh(horn = horn, name = mesh, n = 8, m = 16, reverseNormals = false);
+    call: AddTrimeshCollection(name = "Horn Collection", trimesh = [mesh]);
+    """);
+type.GetMethod("Validate")!.Invoke(source, null);
+Console.WriteLine("PASS Horn collection commands are available");
+File.Copy(args[2], script, true);
 var first = Mesh("a");
 getBounds.Invoke(source, new object[] { 0d, seed });
 Check(ReferenceEquals(first, Mesh("a")), "unchanged request and design bounds reuse mesh");

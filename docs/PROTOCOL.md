@@ -66,7 +66,7 @@ design-mode sphere from `boundsMin`/`boundsMax`.
 
 # Version 4: incremental geometry
 
-> Status: implemented by the Builder. The plugin still sends version 3.
+> Status: implemented by the Builder and the plugin. The plugin sends version 4.
 > Everything not listed below is unchanged from version 3. The Builder accepts both
 > versions on one connection and answers in the version of the request. Type 3 is
 > not part of version 3 and gets status `2`.
@@ -101,7 +101,7 @@ Same as version 3, with three additional fields after `steps`:
 | Offset | Type | Field         | Notes |
 |-------:|------|---------------|-------|
 | 0–67   |      |               | as in version 3, `version` = `4` |
-| 8      | u32  | type          | `1` = Geometry, `2` = Bounds, `3` = GeometryDelta |
+| 8      | u32  | type          | `1` = Geometry, `2` = Bounds, `3` = GeometryDelta, `4` = Collection |
 | 68     | u32  | knownVertices | vertices the plugin already holds for `meshId`; `0` for types 1 and 2 |
 | 72     | u32  | knownTriangles| triangles the plugin already holds for `meshId`; `0` for types 1 and 2 |
 | 76     | u64  | meshId        | lineage the plugin holds; `0` = none (types 1 and 2 must send `0`) |
@@ -166,3 +166,31 @@ every time change starts a new lineage, so the answer is always the complete mes
   validate their indices against the *total* vertex count.
 - Apply the existing mesh limits to the *total* counts, not only to the delta.
 - Version 3 types stay available, so a plugin may always fall back to type 1.
+
+## Static collection request (version 4, type 4)
+
+The name is a UTF-8 collection name. Use the version 4 request header with
+type `4`; time, flags, seed bytes, step size, steps and all extension fields
+must be zero. No seed is registered. Status `4` means the collection was not
+found; other error statuses have their existing meanings. The connection remains
+usable after an error.
+
+A successful response uses the 72-byte version 4 header with type `4` and
+all counts, bounds, and extension fields zero. The payload is:
+
+1. `u32` mesh count, between 1 and 1024.
+2. For each mesh, a 44-byte header:
+   `u32 nameBytes`, `u32 materialNameBytes`, `u32 vertexCount`,
+   `u32 triangleCount`, `u32 materialPresent`, and `f32[6]` containing
+   red, green, blue, alpha, metallic and roughness.
+3. Immediately after each mesh header: the UTF-8 mesh name, the UTF-8 material
+   name, `f32[3 * vertexCount]` positions, `f32[3 * vertexCount]` normals,
+   and `u32[3 * triangleCount]` indices. Coordinates are world-space.
+
+Names have 1–1024 bytes and no NUL. For a mesh without a material,
+`materialPresent`, `materialNameBytes`, and all six material values are zero.
+Otherwise `materialPresent` is 1, the material name is nonempty, and its values
+are finite in the range [0, 1]. Each mesh has at least one vertex and triangle.
+Mesh names are unique within the collection.
+The total collection is limited to 50 million vertices and 100 million triangles.
+Clients must validate counts, finite values and indices before creating Blender data.
